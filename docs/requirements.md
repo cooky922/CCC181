@@ -16,27 +16,31 @@ A ★ marks a requirement that is specific to printing.
  
 | ID | Requirement | Priority | Stores data? | Status |
 | --- | --- | --- | --- | --- |
-| FR-01 | A requester can submit their first name, last name, a service, one PDF file and its print specifications (color mode, copies, paper type, paper size and instructions). | Must | Yes | Built (Week 3) |
-| FR-02 | A requester can receive a ticket number after submitting their print request. | Must | Yes | Built (Week 3) |
-| FR-03 | A requester can see how many requests are ahead of theirs and the current status of their print request. | Must | Yes | Built (Week 3) |
-| FR-04 | A requester can see their queue position and status being updated automatically on their ticket page. | Should | No | Built (Week 3) |
-| FR-05 | A requester can cancel their request while it is still waiting. | Must | Yes | Built (Week 3) |
-| FR-06 | A staff member can see all waiting requests in queue order, with each request's print specifications. | Must | Yes | Built (Week 3) |
-| FR-07 | A staff member can print the next request in the queue. | Must | Yes | Built (Week 3) |
-| FR-08 | A staff member can filter all print requests by status. | Should | No | Built (Week 3) |
-| FR-09 | A staff member can click "Mark as ready" on the request that is printing. | Must | Yes | Built (Week 3) |
-| FR-10 | A staff member can click "Mark as done" on requests that are ready to be picked up. | Must | Yes | Built (Week 3) |
+| FR-01 | A requester can submit their first name, last name, a service, one PDF file and its print specifications (color mode, copies, paper type, paper size and instructions). | Must | Yes | Built (Week 3), API: This week |
+| FR-02 | A requester can receive a ticket number after submitting their print request. | Must | Yes | Built (Week 3), API: This week |
+| FR-03 | A requester can see how many requests are ahead of theirs and the current status of their print request. | Must | Yes | Built (Week 3), API: This week |
+| FR-04 | A requester can see their queue position and status being updated automatically on their ticket page. | Should | No | Built (Week 3), API: This week |
+| FR-05 | A requester can cancel their request while it is still waiting. | Must | Yes | Built (Week 3), API: This week |
+| FR-06 | A staff member can see all waiting requests in queue order, with each request's print specifications. | Must | Yes | Built (Week 3), API: This week |
+| FR-07 | A staff member can print the next request in the queue. | Must | Yes | Built (Week 3), API: This week |
+| FR-08 | A staff member can filter all print requests by status. | Should | No | Built (Week 3), API: This week |
+| FR-09 | A staff member can click "Mark as ready" on the request that is printing. | Must | Yes | Built (Week 3), API: This week |
+| FR-10 | A staff member can click "Mark as done" on requests that are ready to be picked up. | Must | Yes | Built (Week 3), API: This week |
 | FR-11 ★ | A staff member can open a request's PDF to check it before printing. | Must | Yes | Built (Week 3) |
-| FR-12 ★ | A requester's PDF is deleted from the server when their request is done or cancelled. | Should | Yes | This week |
-| FR-13 | A staff member can permanently delete a request. | Should | Yes | This week |
-| FR-14 | A staff member can add, rename, deactivate and delete services. | Should | Yes | This week |
+| FR-12 ★ | A requester's PDF is deleted from the server when their request is done or cancelled. | Should | Yes | Built (Week 4) |
+| FR-13 | A staff member can permanently delete a request. | Should | Yes | Built (Week 4), API: This week |
+| FR-14 | A staff member can add, rename, deactivate and delete services. | Should | Yes | Built (Week 4), API: This week |
 | FR-15 ★ | A requester can choose which pages of the PDF to print, or print all pages. | Could | Yes | Later |
 | FR-16 ★ | A requester can choose different print specifications for each page. | Won't (this semester) | Yes | Later |
-| FR-17 ★ | A staff member can print only one request at a time on each printer. | Must | Yes | Built (Week 3) |
+| FR-17 ★ | A staff member can print only one request at a time on each printer. | Must | Yes | Built (Week 3), API: This week |
 | FR-18 ★ | A staff member can mark printing as unavailable with a reason (out of ink or out of paper), and a requester sees the notice and cannot submit a request until printing is available again. | Should | Yes | Later |
 | FR-19 ★ | A requester can print up to 20 pages per week, and further requests are refused once that limit is reached. | Could | Yes | Later |
 | FR-20 ★ | A staff member can place a request in the short-document queue or the long-document queue when there are two printers. | Could | Yes | Later |
 | FR-21 | A requester can request other services besides printing, such as photocopying a physical document or getting blank paper. | Could | Yes | Later |
+| FR-22 ★ | A staff member can open a Reports page that shows how many requests joined, were done and were cancelled each day for the last 7 days. | Should | No | This week |
+| FR-23 ★ | A staff member can see the total copies for each paper type and paper size, and how many requests are colored and how many are grayscale. | Should | No | This week |
+| FR-24 ★ | A staff member can see the average waiting time (joining to printing) for each hour of the day, and the average print time (printing to ready). | Should | No | This week |
+| FR-25 ★ | A staff member can see a "Waiting long" mark on a waiting request that has waited longer than the average waiting time. | Could | No | This week |
  
 ## Non-functional requirements
 
