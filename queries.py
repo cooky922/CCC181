@@ -2,6 +2,7 @@
 from sqlalchemy import text
 from models import db, Ticket
 
+## Staff queries
 STAFF_TICKET_LIST = text("""
     SELECT t.id,
            t.user_id,
@@ -77,3 +78,34 @@ def get_first_waiting_ticket():
 def get_printing_ticket():
     """The one request being printed right now, or None."""
     return db.session.scalar(db.select(Ticket).where(Ticket.status == "printing"))
+
+## My Place queries
+POSITION = text("""
+    WITH line AS (
+        SELECT id,
+               ROW_NUMBER() OVER (
+                   PARTITION BY service_id
+                   ORDER BY created_at, id
+               ) AS position,
+               COUNT(*) OVER (
+                   PARTITION BY service_id
+               ) AS in_line
+        FROM tickets
+        WHERE status = 'waiting'
+    )
+    SELECT position, in_line
+    FROM line
+    WHERE id = :ticket_id
+""")
+
+def get_queue_position(ticket_id):
+    """
+    Return (position, in_line) for a waiting ticket.
+    Return (None, None) if the ticket is no longer waiting.
+    """
+    row = db.session.execute(
+        POSITION,
+        {"ticket_id": ticket_id}
+    ).first()
+
+    return (row.position, row.in_line) if row else (None, None)

@@ -33,3 +33,22 @@ WHERE (CAST(:status AS VARCHAR(20)) IS NULL OR t.status = :status)
     AND (CAST(:service_id AS INTEGER) IS NULL OR t.service_id = :service_id)
 ORDER BY t.created_at, t.id;
 ```
+
+## Part 3: Window function: position in line
+```sql
+WITH line AS (
+    SELECT id,
+           ROW_NUMBER() OVER (
+                PARTITION BY service_id
+                ORDER BY created_at, id
+           ) AS position,
+           COUNT(*) OVER (
+                PARTITION BY service_id
+           ) AS in_line
+    FROM tickets
+    WHERE status = 'waiting'
+)
+SELECT position, in_line
+FROM line
+WHERE id = :ticket_id
+```

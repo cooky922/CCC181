@@ -21,7 +21,8 @@ from queries import (
     get_ticket_list,
     get_ticket_counts_by_status,
     get_first_waiting_ticket,
-    get_printing_ticket
+    get_printing_ticket,
+    get_queue_position,
 )
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -92,37 +93,38 @@ def local_time(value):
     """Show a database time in Philippine time, e.g. Nov 16, 08:01 AM."""
     return value.astimezone(PH_TIME).strftime("%b %d, %I:%M %p") if value else ""
 
-def people_ahead(t):
-    """Count tickets still waiting for the same service that joined before t."""
-    stmt = (db.select(func.count())
-            .select_from(Ticket)
-            .where(Ticket.service_id == t.service_id,
-                   Ticket.status == "waiting",
-                   Ticket.created_at < t.created_at))
-    return db.session.scalar(stmt)
-
-def describe_ticket(ticket):
+def describe_ticket(ticket, position=None, in_line=None):
+    """Build the status information shown on the requester's My Place page."""
     status = ticket.status
-    ahead = people_ahead(ticket) if status == "waiting" else 0
     match status:
         case "waiting":
-            message = "You're next!" if ahead == 0 else (
-                "1 request ahead of you" if ahead == 1 else f"{ahead} requests ahead of you")
+            if position == 1:
+                message = "You're next!"
+            elif position is not None and in_line is not None:
+                message = f"You are number {position} of {in_line} in line"
+            else:
+                message = "Your place in the queue is being updated."
+
         case "printing":
             message = "Your request is being printed."
+
         case "ready":
             message = "Ready! Please pick it up at the printing station."
+
         case "done":
             message = "Completed. Thank you!"
+
         case _:
             message = "This request was cancelled."
+
     return {
         "status": status,
         "label": STATUS_LABELS[status],
         "badge": STATUS_BADGE[status],
         "color": STATUS_COLOR[status],
-        "ahead": ahead,
-        "message": message
+        "position": position,
+        "in_line": in_line,
+        "message": message,
     }
 
 def all_services():
@@ -158,24 +160,24 @@ def form_context(form, errors, pending = None):
 
 @app.route("/")
 def index():
-    # render_template looks inside the templates/ folder and passes
-    # keyword arguments to the template as variables.
     return render_template("index.html")
 
 @app.get("/queue/<int:ticket_id>")
 def ticket(ticket_id):
     t = db.get_or_404(Ticket, ticket_id)
+    position, in_line = get_queue_position(t.id)
     return render_template("ticket.html",
                            ticket=t,
                            service=t.service,
-                           info=describe_ticket(t),
+                           info=describe_ticket(t, position, in_line),
                            first_name=t.user.first_name,
                            updated=clock())
 
 @app.get("/queue/<int:ticket_id>/status.json")
 def ticket_status(ticket_id):
     t = db.get_or_404(Ticket, ticket_id)
-    return jsonify({**describe_ticket(t), "updated": clock()})
+    position, in_line = get_queue_position(t.id)
+    return jsonify({**describe_ticket(t, position, in_line), "updated": clock()})
 
 @app.post("/queue/<int:ticket_id>/leave")
 def leave(ticket_id):
