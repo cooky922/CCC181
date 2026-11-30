@@ -17,6 +17,12 @@ from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.utils import secure_filename
 
 from models import Service, Ticket, User, db
+from queries import (
+    get_ticket_list,
+    get_ticket_counts_by_status,
+    get_first_waiting_ticket,
+    get_printing_ticket
+)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
@@ -349,10 +355,6 @@ def waiting_list():
             .order_by(Ticket.created_at, Ticket.id))
     return db.session.scalars(stmt).all()
 
-def current_printing():
-    """The one request being printed right now, or None."""
-    return db.session.scalar(db.select(Ticket).where(Ticket.status == "printing"))
-
 @app.context_processor
 def inject_status_words():
     return {"STATUS_LABELS": STATUS_LABELS, 
@@ -366,24 +368,21 @@ def chosen_filter(value):
 def staff_dashboard():
     view = chosen_filter(request.args.get("status"))
     service_id = request.args.get("service_id", type=int)
-    stmt = db.select(Ticket).order_by(Ticket.created_at, Ticket.id)
-    if view != "all":
-        stmt = stmt.where(Ticket.status == view)
-    if service_id:
-        stmt = stmt.where(Ticket.service_id == service_id)
-    rows = db.session.scalars(stmt).all()
-    waiting = waiting_list()
+    rows = get_ticket_list(status=None if view == "all" else view, service_id=service_id)
+    counts = get_ticket_counts_by_status(service_id)
+    printing = get_printing_ticket()
+    first_waiting = get_first_waiting_ticket()
     return render_template(
         "staff.html",
-        printing=current_printing(),
+        printing=printing,
         rows=rows,
         chip_style=CHIP_STYLE,
         filters=FILTERS,
         view=view,
         view_label=dict(FILTERS)[view],
-        head_number=waiting[0].id if waiting else None,
-        c=get_status_count_table(service_id),
-        services=all_services(),
+        head_number=first_waiting.id if first_waiting else None,
+        c=counts if counts else None,
+        # services=get_all_services()
         selected=service_id,
     )
 
@@ -393,16 +392,16 @@ def back_to_dashboard():
 
 def start_printing(ticket_id=None):
     """Move the oldest waiting request to printing."""
-    waiting = waiting_list()
-    busy = current_printing()
-    if busy:
-        flash(f"Ticket #{busy.id} is still printing. Mark it as ready first.", "warning")
-    elif not waiting:
+    next_waiting_ticket = get_first_waiting_ticket()
+    printing_ticket = get_printing_ticket()
+    if printing_ticket:
+        flash(f"Ticket #{printing_ticket.id} is still printing. Mark it as ready first.", "warning")
+    elif not next_waiting_ticket:
         flash("No one is waiting.", "info")
-    elif ticket_id is not None and waiting[0].id != ticket_id:
-        flash(f"First come, first served: ticket #{waiting[0].id} goes first.", "warning")
+    elif ticket_id is not None and next_waiting_ticket.id != ticket_id:
+        flash(f"First come, first served: ticket #{next_waiting_ticket.id} goes first.", "warning")
     else:
-        t = waiting[0]
+        t = next_waiting_ticket
         t.status = "printing"
         t.printing_at = func.now()  # the database fills in the time
         try:

@@ -21,8 +21,8 @@
 {% macro ticket_info(t) %}
 <dl class="row mb-0">
   <dt class="col-5">Ticket number</dt><dd class="col-7">#{{ t.id }}</dd>
-  <dt class="col-5">Requester</dt><dd class="col-7">{{ t.user.first_name }} {{ t.user.last_name }}</dd>
-  <dt class="col-5">Service</dt><dd class="col-7">{{ t.service.name }}</dd>
+  <dt class="col-5">Requester</dt><dd class="col-7">{{ t.requester_first_name }} {{ t.requester_last_name }}</dd>
+  <dt class="col-5">Service</dt><dd class="col-7">{{ t.service_name }}</dd>
   <dt class="col-5">Requested</dt><dd class="col-7">{{ t.created_at|local }}</dd>
   <dt class="col-5">Status</dt><dd class="col-7 mb-0"><span class="badge {{ STATUS_BADGE[t.status] }}">{{ STATUS_LABELS[t.status] }}</span></dd>
 </dl>
@@ -191,8 +191,8 @@
               {% for t in rows %}
               <tr>
                 <th scope="row">#{{ t.id }}</th>
-                <td>{{ t.user.first_name }} {{ t.user.last_name }}{% if t.id == head_number and not printing %} <span class="badge text-bg-light border">Next</span>{% endif %}</td>
-                <td>{{ t.service.name }}</td>
+                <td>{{ t.requester_first_name }} {{ t.requester_last_name }}{% if t.id == head_number and not printing %} <span class="badge text-bg-light border">Next</span>{% endif %}</td>
+                <td>{{ t.service_name }}</td>
                 <td class="text-nowrap">{{ t.created_at|local }}</td>
                 <td><button class="btn btn-link p-0" type="button" data-bs-toggle="modal"
                             data-bs-target="#details-{{ t.id }}" aria-label="View details for ticket {{ t.id }}">View Details</button></td>
