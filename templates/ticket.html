@@ -30,8 +30,10 @@
           <dt class="col-5 col-sm-4">File</dt><dd class="col-7 col-sm-8 text-break">{{ ticket.file_name }}</dd>
           <dt class="col-5 col-sm-4">Color mode</dt><dd class="col-7 col-sm-8">{{ ticket.color_mode }}</dd>
           <dt class="col-5 col-sm-4">Copies</dt><dd class="col-7 col-sm-8">{{ ticket.copies }}</dd>
+          <dt class="col-5 col-sm-4">Pages to print</dt><dd class="col-7 col-sm-8">{{ ticket.page_range or 'All pages' }}</dd>
           <dt class="col-5 col-sm-4">Paper type</dt><dd class="col-7 col-sm-8">{{ ticket.paper_type }}</dd>
-          <dt class="col-5 col-sm-4">Paper size</dt><dd class="col-7 col-sm-8 {% if not ticket.notes %}mb-0{% endif %}">{{ ticket.paper_size }}</dd>
+          <dt class="col-5 col-sm-4">Paper size</dt><dd class="col-7 col-sm-8">{{ ticket.paper_size }}</dd>
+          <dt class="col-5 col-sm-4">Print sides</dt><dd class="col-7 col-sm-8 {% if not ticket.notes %}mb-0{% endif %}">{{ 'Double-sided (back-to-back)' if ticket.side_mode == 'double' else 'Single-sided' }}</dd>
           {% if ticket.notes %}
           <dt class="col-5 col-sm-4">Notes</dt><dd class="col-7 col-sm-8 mb-0">{{ ticket.notes }}</dd>
           {% endif %}

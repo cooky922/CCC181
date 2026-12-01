@@ -11,8 +11,11 @@ STAFF_TICKET_LIST = text("""
            t.stored_name,
            t.color_mode,
            t.copies,
+           t.page_count,
+           t.page_range,
            t.paper_type,
            t.paper_size,
+           t.side_mode,
            t.notes,
            t.status,
            t.created_at,
@@ -78,6 +81,17 @@ def get_first_waiting_ticket():
 def get_printing_ticket():
     """The one request being printed right now, or None."""
     return db.session.scalar(db.select(Ticket).where(Ticket.status == "printing"))
+
+def get_printing_ticket_details():
+    """Return the joined printing ticket details expected by staff.html."""
+    result = db.session.execute(
+        STAFF_TICKET_LIST,
+        {
+            "status": "printing",
+            "service_id": None,
+        },
+    )
+    return result.mappings().first()
 
 ## My Place queries
 POSITION = text("""

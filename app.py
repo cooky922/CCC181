@@ -11,6 +11,7 @@ import uuid
 from dotenv import load_dotenv
 from flask import Flask, abort, flash, jsonify, redirect, render_template, request, url_for, send_from_directory
 from flask_migrate import Migrate
+from pypdf import PdfReader
 from sqlalchemy import func
 from sqlalchemy.exc import DataError, IntegrityError
 from werkzeug.exceptions import RequestEntityTooLarge
@@ -22,6 +23,7 @@ from queries import (
     get_ticket_counts_by_status,
     get_first_waiting_ticket,
     get_printing_ticket,
+    get_printing_ticket_details,
     get_queue_position,
 )
 
@@ -45,8 +47,24 @@ migrate = Migrate(app, db)
 
 # Choices for the request form. The server checks every value against these lists.
 COLOR_MODES = ["Grayscale", "Colored"]
-PAPER_TYPES = ["Bond Paper", "Photo Paper", "Sticker Paper", "Cardstock"]
+PAPER_TYPES = ["Bond Paper", "Photo Paper", "Sticker Paper", "Vellum Paper", "Cardstock"]
 PAPER_SIZES = ["Short", "A4", "Long"]
+
+DOUBLE_SIDED_PAPER_TYPES = {
+    "Bond Paper",
+    "Cardstock",
+    "Vellum Paper",
+}
+
+SIDE_MODES = [
+    ("single", "Single-sided"),
+    ("double", "Double-sided (back-to-back)"),
+]
+
+PAGE_RANGE_MAX_LENGTH = 150
+PAGE_RANGE_PATTERN = re.compile(
+    r"^[1-9][0-9]*(?:\s*-\s*[1-9][0-9]*)?(?:\s*,\s*[1-9][0-9]*(?:\s*-\s*[1-9][0-9]*)?)*$"
+)
 
 # Status words, badge styles and tracker steps for the My Place page.
 STATUS_LABELS = {
@@ -134,6 +152,104 @@ def active_services():
     stmt = db.select(Service).filter_by(active=True).order_by(Service.name)
     return db.session.scalars(stmt).all()
 
+def read_pdf_page_count(stream):
+    stream.seek(0)
+    try:
+        reader = PdfReader(stream, strict=False)
+        if reader.is_encrypted and not reader.decrypt(""):
+            raise ValueError(
+                "Password-protected PDFs are not supported. Upload an unlocked PDF."
+            )
+        count = len(reader.pages)
+    except Exception as exc:
+        if isinstance(exc, ValueError) and str(exc).startswith("Password-protected"):
+            raise
+        raise ValueError(
+            "We could not read this PDF. Please export it again as a valid, unlocked PDF."
+        ) from exc
+    finally:
+        stream.seek(0)
+
+    if count < 1:
+        raise ValueError("The uploaded PDF must contain at least one page.")
+    return count
+
+def count_saved_pdf_pages(stored_name):
+    path = os.path.join(UPLOAD_DIR, stored_name)
+    with open(path, "rb") as pdf_file:
+        return read_pdf_page_count(pdf_file)
+
+def normalize_page_range(value, page_count):
+    """
+    Normalize page ranges like '1-3, 5, 8-10'.
+    Return None when all pages are selected or left blank.
+    """
+    raw = (value or "").strip()
+
+    if not raw or raw.lower() in {"all", "all pages"}:
+        return None
+
+    if len(raw) > PAGE_RANGE_MAX_LENGTH:
+        raise ValueError("Page range is too long.")
+
+    if not PAGE_RANGE_PATTERN.fullmatch(raw):
+        raise ValueError(
+            "Use page numbers and ranges like 1-3, 5, 8-10. "
+            "Leave blank for all pages."
+        )
+
+    if page_count is None:
+        raise ValueError("Upload a readable PDF before selecting pages.")
+
+    normalized = []
+    seen_ranges = []
+
+    for part in raw.split(","):
+        token = part.strip()
+
+        if "-" in token:
+            start_text, end_text = re.split(
+                r"\s*-\s*", token, maxsplit=1
+            )
+            start, end = int(start_text), int(end_text)
+        else:
+            start = end = int(token)
+
+        if start > end:
+            raise ValueError(
+                f"Page range '{token}' is backwards."
+            )
+
+        if end > page_count:
+            raise ValueError(
+                f"Page {end} exceeds this PDF's {page_count} pages."
+            )
+
+        if any(
+            start <= old_end and end >= old_start
+            for old_start, old_end in seen_ranges
+        ):
+            raise ValueError(
+                "Page ranges must not repeat or overlap."
+            )
+
+        seen_ranges.append((start, end))
+
+        normalized.append(
+            str(start) if start == end else f"{start}-{end}"
+        )
+
+    # Check whether the selected ranges cover the entire PDF.
+    selected_page_count = sum(
+        end - start + 1
+        for start, end in seen_ranges
+    )
+
+    if selected_page_count == page_count:
+        return None
+
+    return ", ".join(normalized)
+
 def delete_pdf(t):
     """Delete the ticket's PDF from the server and forget its name (FR-12)."""
     if t.stored_name:
@@ -149,14 +265,16 @@ def clean_name(text):
 def clock():
     return datetime.now().strftime("%I:%M %p").lstrip("0")
 
-def form_context(form, errors, pending = None):
-    return dict(form=form, 
+def form_context(form, errors, pending=None):
+    return dict(form=form,
                 errors=errors,
                 services=active_services(),
                 pending=pending,
                 color_modes=COLOR_MODES,
                 paper_types=PAPER_TYPES, 
-                paper_sizes=PAPER_SIZES)
+                paper_sizes=PAPER_SIZES,
+                side_modes=SIDE_MODES,
+                double_sided_paper_types=DOUBLE_SIDED_PAPER_TYPES)
 
 @app.route("/")
 def index():
@@ -221,6 +339,23 @@ def services_json():
     """The services people can choose right now. The join page asks for this every 10 seconds."""
     return jsonify([{"id": s.id, "name": s.name} for s in active_services()])
 
+@app.post("/join/pdf/page-count")
+def pdf_page_count_preview():
+    upload = request.files.get("file")
+    if upload is None or not upload.filename:
+        return jsonify(error="Choose a PDF file first."), 400
+    if not upload.filename.lower().endswith(".pdf"):
+        return jsonify(error="Only PDF files are accepted."), 400
+    if upload.stream.read(5) != b"%PDF-":
+        return jsonify(error="That file does not look like a valid PDF."), 400
+
+    try:
+        count = read_pdf_page_count(upload.stream)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
+    return jsonify(page_count=count)
+
 @app.get("/join")
 def join_form():
     return render_template("join.html", **form_context({}, {}))
@@ -236,6 +371,8 @@ def join():
     copies = form.get("copies", type=int)
     paper_type = form.get("paper_type", "")
     paper_size = form.get("paper_size", "")
+    page_range = form.get("page_range", "").strip()
+    side_mode = form.get("side_mode", "single")
     notes = form.get("notes", "").strip()
     upload = request.files.get("file")
     kept_name = saved_pdf(form.get("pending_file", ""))
@@ -292,6 +429,19 @@ def join():
         # No new file was selected and no previously uploaded PDF exists.
         errors["file"] = "Attach the PDF you want to be printed."
 
+    page_count = None
+    if stored_name:
+        try:
+            page_count = count_saved_pdf_pages(stored_name)
+        except (OSError, ValueError) as exception:
+            errors["file"] = str(exception) or "We could not read this PDF."
+
+    try:
+        normalized_page_range = normalize_page_range(page_range, page_count)
+    except ValueError as exception:
+        errors["page_range"] = str(exception)
+        normalized_page_range = None
+
     if color_mode not in COLOR_MODES:
         errors["color_mode"] = "Choose Grayscale or Colored."
     if copies is None or not 1 <= copies <= 100:
@@ -300,10 +450,17 @@ def join():
         errors["paper_type"] = "Choose a paper type."
     if paper_size not in PAPER_SIZES:
         errors["paper_size"] = "Choose a paper size."
+    if side_mode not in {value for value, _label in SIDE_MODES}:
+        errors["side_mode"] = "Choose single-sided or double-sided printing."
+    elif side_mode == "double" and paper_type not in DOUBLE_SIDED_PAPER_TYPES:
+        errors["side_mode"] = (
+            f"{paper_type or 'This paper type'} does not support double-sided printing. "
+            "Choose single-sided printing instead."
+        )
     if len(notes) > 300:
         errors["notes"] = "Keep additional instructions under 300 characters."
 
-    pending = {"file": stored_name, "label": file_label} if stored_name else None
+    pending = {"file": stored_name, "label": file_label, "page_count": page_count} if stored_name else None
 
     if errors:
         if active_services():
@@ -325,8 +482,11 @@ def join():
         stored_name=stored_name,
         color_mode=color_mode,
         copies=copies,
+        page_count=page_count,
         paper_type=paper_type,
         paper_size=paper_size,
+        page_range=normalized_page_range,
+        side_mode=side_mode,
         notes=notes or None,
     )
     db.session.add(ticket)
@@ -339,23 +499,6 @@ def join():
 
     flash(f"Request submitted. Your ticket is #{ticket.id}.", "success")
     return redirect(url_for("ticket", ticket_id=ticket.id))
-
-def get_status_count_table(service_id=None):
-    c = {key: 0 for key in STATUS_LABELS}
-    stmt = db.select(Ticket.status, func.count()).group_by(Ticket.status)
-    if service_id:
-        stmt = stmt.where(Ticket.service_id == service_id)
-    for status, number in db.session.execute(stmt):
-        c[status] = number
-    c["total"] = sum(c.values())
-    return c
-
-def waiting_list():
-    """Waiting requests in the order they joined (oldest first)."""
-    stmt = (db.select(Ticket)
-            .where(Ticket.status == "waiting")
-            .order_by(Ticket.created_at, Ticket.id))
-    return db.session.scalars(stmt).all()
 
 @app.context_processor
 def inject_status_words():
@@ -372,7 +515,7 @@ def staff_dashboard():
     service_id = request.args.get("service_id", type=int)
     rows = get_ticket_list(status=None if view == "all" else view, service_id=service_id)
     counts = get_ticket_counts_by_status(service_id)
-    printing = get_printing_ticket()
+    printing = get_printing_ticket_details()
     first_waiting = get_first_waiting_ticket()
     return render_template(
         "staff.html",

@@ -11,8 +11,11 @@
   </dd>
   <dt class="col-5">Color mode</dt><dd class="col-7">{{ t.color_mode }}</dd>
   <dt class="col-5">Copies</dt><dd class="col-7">{{ t.copies }}</dd>
+  <dt class="col-5">Page count</dt><dd class="col-7">{{ t.page_count if t.page_count is not none else 'Not recorded' }}</dd>
+  <dt class="col-5">Pages to print</dt><dd class="col-7">{{ t.page_range or 'All pages' }}</dd>
   <dt class="col-5">Paper type</dt><dd class="col-7">{{ t.paper_type }}</dd>
-  <dt class="col-5">Paper size</dt><dd class="col-7 {% if not t.notes %}mb-0{% endif %}">{{ t.paper_size }}</dd>
+  <dt class="col-5">Paper size</dt><dd class="col-7">{{ t.paper_size }}</dd>
+  <dt class="col-5">Print sides</dt><dd class="col-7">{{ 'Double-sided (back-to-back)' if t.side_mode == 'double' else 'Single-sided' }}</dd>
   {% if t.notes %}<dt class="col-5">Notes</dt><dd class="col-7 mb-0">{{ t.notes }}</dd>{% endif %}
 </dl>
 {% endmacro %}

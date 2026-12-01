@@ -62,17 +62,19 @@
             type="file"
             {% if not pending %}required{% endif %}
             accept=".pdf,application/pdf"
+            data-page-count-url="/join/pdf/page-count"
             {% if pending %}
               data-pending-url="{{ url_for('pending_upload', name=pending.file) }}"
               data-pending-name="{{ pending.label }}"
             {% endif %}
             class="form-control {{ bad('file') }}"
-            aria-describedby="file-help{% if errors.get('file') %} file-error{% endif %}"
+            aria-describedby="file-help page-count-status{% if errors.get('file') %} file-error{% endif %}"
           >
 
           <div id="file-help" class="form-text">
             PDF only (up to 16 MB).
           </div>
+          <div id="page-count-status" class="form-text mt-1" role="status" aria-live="polite" hidden></div>
 
           {{ err('file') }}
         </div>
@@ -122,6 +124,52 @@
         </div>
 
         <div class="col-12">
+          <label for="page_range" class="form-label fw-bolder">
+            Pages to print <span class="text-body-secondary fw-normal">(optional)</span>
+          </label>
+          <input
+            id="page_range"
+            name="page_range"
+            type="text"
+            maxlength="150"
+            autocomplete="off"
+            placeholder="e.g. 1-3, 5, 8-10"
+            value="{{ form.get('page_range', '') }}"
+            class="form-control {{ bad('page_range') }}"
+            {{ desc('page_range') }}
+          >
+          <div class="form-text">
+            Enter page numbers or ranges separated by commas. Leave blank to print all pages.
+            Example: 1-3, 5, 8-10.
+          </div>
+          {{ err('page_range') }}
+        </div>
+
+        <div class="col-12">
+          <label for="side_mode" class="form-label fw-bolder">Print sides</label>
+          {% set sm = form.get('side_mode', 'single') %}
+          <select
+            id="side_mode"
+            name="side_mode"
+            required
+            class="form-select {{ bad('side_mode') }}"
+            {{ desc('side_mode') }}
+          >
+            <option value="single" {% if sm != 'double' or pt not in ['Bond Paper', 'Vellum Paper', 'Cardstock'] %}selected{% endif %}>
+              Single-sided
+            </option>
+            <option value="double" {% if sm == 'double' and pt in ['Bond Paper', 'Vellum Paper', 'Cardstock'] %}selected{% endif %}
+                    {% if pt not in ['Bond Paper', 'Vellum Paper', 'Cardstock'] %}disabled{% endif %}>
+              Double-sided (back-to-back)
+            </option>
+          </select>
+          <div id="side-mode-help" class="form-text">
+            Double-sided printing is available for Bond Paper, Vellum Paper, and Cardstock.
+          </div>
+          {{ err('side_mode') }}
+        </div>
+
+        <div class="col-12">
           <label for="notes" class="form-label fw-bolder">Additional instructions <span class="text-body-secondary">(optional)</span></label>
           <textarea id="notes" name="notes" rows="3" maxlength="300" placeholder="e.g. staple"
                     class="form-control {{ bad('notes') }}" {{ desc('notes') }}>{{ form.get('notes', '') }}</textarea>
@@ -144,6 +192,7 @@
     const message = document.getElementById("no-service");
     const form = document.getElementById("join-form");
     const select = document.getElementById("service_id");
+    if (!message) return;
     const url = message.dataset.url;
 
     const describe = (list) => list.map((s) => s.id + ":" + s.name).join("|");
@@ -156,7 +205,7 @@
         if (!res.ok) return;
         const list = await res.json();
 
-        if (!form) {                       // the page was opened with no service
+        if (!form) {
           if (list.length) location.reload();
           return;
         }
@@ -165,47 +214,152 @@
 
         const keep = select.value;
         select.replaceChildren(...list.map((s) => new Option(s.name, s.id, false, String(s.id) === keep)));
-        form.hidden = list.length === 0;   // typed values stay in the form while it is hidden
+        form.hidden = list.length === 0;
         message.hidden = list.length > 0;
-      } catch (err) { /* try again next time */ }
+      } catch (err) {
+        // Retry on the next refresh.
+      }
     }
 
     setInterval(refreshServices, 10000);
     document.addEventListener("visibilitychange", refreshServices);
   })();
 </script>
-{% if pending %}
+
+{% if services %}
 <script>
   (() => {
-    const input = document.getElementById("file");
-    if (!input) return;
-    async function restorePendingFile() {
+    const fileInput = document.getElementById("file");
+    const pageCountStatus = document.getElementById("page-count-status");
+    const paperType = document.getElementById("paper_type");
+    const sideMode = document.getElementById("side_mode");
+
+    if (!fileInput || !pageCountStatus) return;
+
+    const MAX_FILE_SIZE = 16 * 1024 * 1024;
+    const duplexPaperTypes = new Set([
+      "Bond Paper",
+      "Vellum Paper",
+      "Cardstock"
+    ]);
+
+    let previewRequestNumber = 0;
+
+    function showPageCountMessage(message, state = "info") {
+      pageCountStatus.hidden = !message;
+      pageCountStatus.textContent = message;
+      pageCountStatus.classList.remove("text-success", "text-danger", "text-body-secondary");
+
+      if (state === "success") {
+        pageCountStatus.classList.add("text-success");
+      } else if (state === "error") {
+        pageCountStatus.classList.add("text-danger");
+      } else {
+        pageCountStatus.classList.add("text-body-secondary");
+      }
+    }
+
+    async function previewPageCount(file) {
+      const requestNumber = ++previewRequestNumber;
+
+      if (!file) {
+        showPageCountMessage("");
+        return;
+      }
+
+      const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+      if (!isPdf) {
+        showPageCountMessage("Please select a PDF file.", "error");
+        return;
+      }
+
+      if (file.size > MAX_FILE_SIZE) {
+        showPageCountMessage("The PDF exceeds the 16 MB upload limit.", "error");
+        return;
+      }
+
+      showPageCountMessage("Detecting PDF page count…");
+
+      const payload = new FormData();
+      payload.append("file", file, file.name);
+
       try {
-        // retrieve the actual PDF saved on the server.
-        const response = await fetch(input.dataset.pendingUrl, {
-          cache: "no-store"
+        const response = await fetch(fileInput.dataset.pageCountUrl, {
+          method: "POST",
+          body: payload,
+          cache: "no-store",
+          headers: { "X-Requested-With": "XMLHttpRequest" }
         });
 
+        const result = await response.json().catch(() => ({}));
+        if (requestNumber !== previewRequestNumber) return;
+
+        if (!response.ok) {
+          throw new Error(result.error || "Could not read this PDF.");
+        }
+
+        if (!Number.isInteger(result.page_count) || result.page_count < 1) {
+          throw new Error("The server returned an invalid PDF page count.");
+        }
+
+        showPageCountMessage(
+          `PDF contains ${result.page_count} ${result.page_count === 1 ? "page" : "pages"}.`,
+          "success"
+        );
+      } catch (error) {
+        if (requestNumber !== previewRequestNumber) return;
+        showPageCountMessage(error.message || "Unable to detect the PDF page count.", "error");
+      }
+    }
+
+    fileInput.addEventListener("change", () => {
+      previewPageCount(fileInput.files && fileInput.files[0]);
+    });
+
+    function updateSideModeOptions() {
+      if (!paperType || !sideMode) return;
+
+      const doubleOption = sideMode.querySelector('option[value="double"]');
+      if (!doubleOption) return;
+
+      const supportsDuplex = duplexPaperTypes.has(paperType.value);
+      doubleOption.disabled = !supportsDuplex;
+
+      if (!supportsDuplex && sideMode.value === "double") {
+        sideMode.value = "single";
+      }
+    }
+
+    if (paperType && sideMode) {
+      paperType.addEventListener("change", updateSideModeOptions);
+      updateSideModeOptions();
+    }
+
+    // Restore a previously uploaded PDF after a validation error, then show its page count again.
+    async function restorePendingFile() {
+      if (!fileInput.dataset.pendingUrl || !fileInput.dataset.pendingName) return;
+
+      try {
+        const response = await fetch(fileInput.dataset.pendingUrl, { cache: "no-store" });
         if (!response.ok) {
           throw new Error("Could not retrieve the pending PDF.");
         }
 
         const blob = await response.blob();
-
         const file = new File(
           [blob],
-          input.dataset.pendingName,
+          fileInput.dataset.pendingName,
           { type: "application/pdf" }
         );
 
-        // Populate the browser's file input.
         const dataTransfer = new DataTransfer();
         dataTransfer.items.add(file);
+        fileInput.files = dataTransfer.files;
 
-        input.files = dataTransfer.files;
-
+        await previewPageCount(file);
       } catch (error) {
         console.error("Unable to restore pending PDF:", error);
+        showPageCountMessage("The previously uploaded PDF could not be restored. Please select it again.", "error");
       }
     }
 
