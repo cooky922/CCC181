@@ -30,18 +30,19 @@ A ★ marks a requirement that is specific to printing.
 | FR-12 ★ | A requester's PDF is deleted from the server when their request is done or cancelled. | Should | Yes | Built (Week 4) |
 | FR-13 | A staff member can permanently delete a request. | Should | Yes | Built (Week 4), API: This week |
 | FR-14 | A staff member can add, rename, deactivate and delete services. | Should | Yes | Built (Week 4), API: This week |
-| FR-15 ★ | A requester can choose which pages of the PDF to print, or print all pages. | Could | Yes | This Week |
+| FR-15 ★ | A requester can choose which pages of the PDF to print, or print all pages. | Could | Yes | This week |
 | FR-16 ★ | A requester can choose different print specifications for each page. | Won't (this semester) | Yes | Later |
 | FR-17 ★ | A staff member can print only one request at a time on each printer. | Must | Yes | Built (Week 3), API: This week |
 | FR-18 ★ | A staff member can mark printing as unavailable with a reason (out of ink or out of paper), and a requester sees the notice and cannot submit a request until printing is available again. | Should | Yes | Later |
 | FR-19 ★ | A requester can print up to 20 pages per week, and further requests are refused once that limit is reached. | Could | Yes | Later |
 | FR-20 ★ | A staff member can place a request in the short-document queue or the long-document queue when there are two printers. | Could | Yes | Later |
 | FR-21 | A requester can request other services besides printing, such as photocopying a physical document or getting blank paper. | Could | Yes | Later |
-| FR-22 ★ | A staff member can open a Reports page that shows how many requests joined, were done and were cancelled each day for the last 7 days. | Should | No | This week |
-| FR-23 ★ | A staff member can see the total copies and sheets for each paper type and paper size, and how many requests are colored and how many are grayscale. | Should | No | This week |
-| FR-24 ★ | A staff member can see the average waiting time (joining to printing) for each hour of the day, and the average print time (printing to ready). | Should | No | This week |
-| FR-25 ★ | A staff member can see a "Waiting long" mark on a waiting request that has waited longer than the average waiting time. | Could | No | This week |
-| FR-26 ★ | A requester who has uploaded their PDF can have its page count automatically detected and saved with their print request | Could | No | This week |
+| FR-22 ★ | A staff member can view daily request counts, completion rates, and today's activity by service. | Should | No | This week |
+| FR-23 ★ | A staff member can filter paper usage and view its totals and breakdown. | Should | No | This week |
+| FR-24 ★ | A staff member can view overall and today's averages across all services. `waiting time = ready_at - created_at` and `printing time = ready_at - printing_at`. | Should | No | This week |
+| FR-25 ★ | A staff member can identify waiting requests that exceed the average waiting time. | Could | No | This week |
+| FR-26 ★ | A requester who has uploaded their PDF can have its page count automatically detected and saved with their print request | Could | Yes | This week |
+| FR-27 ★ | A requester can preview pages per copy and total sheets before joining. Requesters and staff can see both estimates in request details. | Should | No | This week |
  
 ## Non-functional requirements
 
@@ -81,7 +82,7 @@ This is the smallest useful version because a request can go all the way from su
 
 | Role | What they said | What I changed |
 | --- | --- | --- |
-| Undergraduate student who requests prints | "Oo, makatabang gyud kaayo kung makapili ra ko ug unsa nga mga page akong i-print, kay most of the time usa ra ka page akong kinahanglan." | I kept FR-15 (choosing which pages to print) because the person wanted it. It stays as *Later* for now. |
+| Undergraduate student who requests prints | "Oo, makatabang gyud kaayo kung makapili ra ko ug unsa nga mga page akong i-print, kay most of the time usa ra ka page akong kinahanglan." | I kept FR-15 (choosing which pages to print) because the person wanted it. |
 | Same person | "Ug dapat makita dayon sa app kung wala nay ink or paper, para dili na ko mag-submit ug maghulat sa wala." | I kept FR-18 (printing marked unavailable with a reason) because the person wanted it. It stays as *Later* for now. |
 | Same person | "Okay ra man sa akoa ang printout limit since libre ra gyud ang printing, so ang 20 ka pages per week kay okay na dayon." | I changed FR-19 to name the limit they suggested, 20 pages per week. |
 | Same person | "Hasol kaayo kung maghulat pa ka nga usa ra diay ka page imong i-print, pero daghan kaayog pages ang nauna nimo." | I kept FR-20 (separate short-document and long-document queues) because the person wanted it. It stays as *Later* for now. |

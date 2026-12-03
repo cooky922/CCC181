@@ -19,12 +19,22 @@ from werkzeug.utils import secure_filename
 
 from models import Service, Ticket, User, db
 from queries import (
-    get_ticket_list,
-    get_ticket_counts_by_status,
+    get_average_times,
+    get_daily_request_summary,
+    get_daily_service_report,
     get_first_waiting_ticket,
+    get_printed_requests,
     get_printing_ticket,
     get_printing_ticket_details,
     get_queue_position,
+    get_ticket_counts_by_status,
+    get_ticket_list,
+)
+from utils import (
+    calculate_print_estimate,
+    estimate_ticket_printing,
+    normalize_page_range,
+    summarize_paper_usage,
 )
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -37,6 +47,7 @@ os.makedirs(UPLOAD_DIR, exist_ok=True)
 load_dotenv()
 
 app = Flask(__name__)
+app.add_template_filter(estimate_ticket_printing, "print_estimate")
 app.secret_key = "dev-only-change-me"  # Week 11 moves this into an environment variable
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # Max of 16 MB per upload
 app.config["SQLALCHEMY_DATABASE_URI"] = os.environ["DATABASE_URL"]
@@ -60,11 +71,6 @@ SIDE_MODES = [
     ("single", "Single-sided"),
     ("double", "Double-sided (back-to-back)"),
 ]
-
-PAGE_RANGE_MAX_LENGTH = 150
-PAGE_RANGE_PATTERN = re.compile(
-    r"^[1-9][0-9]*(?:\s*-\s*[1-9][0-9]*)?(?:\s*,\s*[1-9][0-9]*(?:\s*-\s*[1-9][0-9]*)?)*$"
-)
 
 # Status words, badge styles and tracker steps for the My Place page.
 STATUS_LABELS = {
@@ -110,6 +116,15 @@ PH_TIME = timezone(timedelta(hours=8))  # Philippine time has no daylight saving
 def local_time(value):
     """Show a database time in Philippine time, e.g. Nov 16, 08:01 AM."""
     return value.astimezone(PH_TIME).strftime("%b %d, %I:%M %p") if value else ""
+
+
+@app.template_filter("duration")
+def report_duration(value):
+    if value is None:
+        return "—"
+    minutes, seconds = divmod(round(value.total_seconds()), 60)
+    return f"{minutes} min {seconds:02d} sec" if minutes else f"{seconds} sec"
+
 
 def describe_ticket(ticket, position=None, in_line=None):
     """Build the status information shown on the requester's My Place page."""
@@ -178,77 +193,6 @@ def count_saved_pdf_pages(stored_name):
     path = os.path.join(UPLOAD_DIR, stored_name)
     with open(path, "rb") as pdf_file:
         return read_pdf_page_count(pdf_file)
-
-def normalize_page_range(value, page_count):
-    """
-    Normalize page ranges like '1-3, 5, 8-10'.
-    Return None when all pages are selected or left blank.
-    """
-    raw = (value or "").strip()
-
-    if not raw or raw.lower() in {"all", "all pages"}:
-        return None
-
-    if len(raw) > PAGE_RANGE_MAX_LENGTH:
-        raise ValueError("Page range is too long.")
-
-    if not PAGE_RANGE_PATTERN.fullmatch(raw):
-        raise ValueError(
-            "Use page numbers and ranges like 1-3, 5, 8-10. "
-            "Leave blank for all pages."
-        )
-
-    if page_count is None:
-        raise ValueError("Upload a readable PDF before selecting pages.")
-
-    normalized = []
-    seen_ranges = []
-
-    for part in raw.split(","):
-        token = part.strip()
-
-        if "-" in token:
-            start_text, end_text = re.split(
-                r"\s*-\s*", token, maxsplit=1
-            )
-            start, end = int(start_text), int(end_text)
-        else:
-            start = end = int(token)
-
-        if start > end:
-            raise ValueError(
-                f"Page range '{token}' is backwards."
-            )
-
-        if end > page_count:
-            raise ValueError(
-                f"Page {end} exceeds this PDF's {page_count} pages."
-            )
-
-        if any(
-            start <= old_end and end >= old_start
-            for old_start, old_end in seen_ranges
-        ):
-            raise ValueError(
-                "Page ranges must not repeat or overlap."
-            )
-
-        seen_ranges.append((start, end))
-
-        normalized.append(
-            str(start) if start == end else f"{start}-{end}"
-        )
-
-    # Check whether the selected ranges cover the entire PDF.
-    selected_page_count = sum(
-        end - start + 1
-        for start, end in seen_ranges
-    )
-
-    if selected_page_count == page_count:
-        return None
-
-    return ", ".join(normalized)
 
 def delete_pdf(t):
     """Delete the ticket's PDF from the server and forget its name (FR-12)."""
@@ -355,6 +299,28 @@ def pdf_page_count_preview():
         return jsonify(error=str(exc)), 400
 
     return jsonify(page_count=count)
+
+
+@app.post("/join/printing-estimate")
+def printing_estimate_preview():
+    settings = request.get_json(silent=True)
+    if not isinstance(settings, dict):
+        return jsonify(error="Provide printing settings."), 400
+
+    page_count = settings.get("page_count")
+    if type(page_count) is not int or not 1 <= page_count <= MAX_ID:
+        return jsonify(error="Upload a readable PDF to estimate printing."), 400
+    page_range = settings.get("page_range", "")
+    if not isinstance(page_range, str):
+        return jsonify(error="Enter a page range or leave it blank for all pages."), 400
+    try:
+        estimate = calculate_print_estimate(
+            page_count, page_range, settings.get("copies"), settings.get("side_mode")
+        )
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    return jsonify(pages_per_copy=estimate.pages_per_copy, total_sheets=estimate.total_sheets)
+
 
 @app.get("/join")
 def join_form():
@@ -530,6 +496,40 @@ def staff_dashboard():
         # services=get_all_services()
         selected=service_id,
     )
+
+@app.get("/staff/reports")
+def staff_reports():
+    filter_options = (
+        ("service_id", "Service", {service.id: service.name for service in all_services()}),
+        ("paper_size", "Paper size", {size: size for size in PAPER_SIZES}),
+        ("paper_type", "Paper type", {paper_type: paper_type for paper_type in PAPER_TYPES}),
+        ("color_mode", "Color mode", {color: color for color in COLOR_MODES}),
+    )
+    selected_filters = {}
+    for name, _label, options in filter_options:
+        value = request.args.get(name, type=int if name == "service_id" else str)
+        selected_filters[name] = value if value in options else None
+
+    days = get_daily_request_summary()
+    paper, paper_totals = summarize_paper_usage(get_printed_requests(selected_filters))
+
+    joined = sum(day.joined for day in days)
+    done = sum(day.done for day in days)
+    return render_template(
+        "reports.html",
+        days=days,
+        joined=joined,
+        done=done,
+        cancelled=sum(day.cancelled for day in days),
+        done_pct=100 * done / joined if joined else None,
+        services=get_daily_service_report(),
+        filter_options=filter_options,
+        selected_filters=selected_filters,
+        paper=paper,
+        paper_totals=paper_totals,
+        average_times=get_average_times(),
+    )
+
 
 def back_to_dashboard():
     """Return to the dashboard with the same filter the staff member was looking at."""

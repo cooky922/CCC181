@@ -21,16 +21,42 @@
 {% endmacro %}
 
 {# Ticket number, requester and status, a line, then the specifications. Used twice, so both look the same. #}
-{% macro ticket_info(t) %}
+{% macro ticket_info(t, collapsible=false) %}
 <dl class="row mb-0">
   <dt class="col-5">Ticket number</dt><dd class="col-7">#{{ t.id }}</dd>
   <dt class="col-5">Requester</dt><dd class="col-7">{{ t.requester_first_name }} {{ t.requester_last_name }}</dd>
   <dt class="col-5">Service</dt><dd class="col-7">{{ t.service_name }}</dd>
   <dt class="col-5">Requested</dt><dd class="col-7">{{ t.created_at|local }}</dd>
-  <dt class="col-5">Status</dt><dd class="col-7 mb-0"><span class="badge {{ STATUS_BADGE[t.status] }}">{{ STATUS_LABELS[t.status] }}</span></dd>
+  <dt class="col-5">Status</dt>
+  <dd class="col-7 mb-0">{{ status_badges(t) }}</dd>
 </dl>
 <hr>
+{% if collapsible %}
+<details id="print-settings-{{ t.id }}" data-print-panel open>
+  <summary class="fw-semibold mb-2">Print settings</summary>
+{% endif %}
 {{ specs(t) }}
+{% if collapsible %}</details>{% endif %}
+<hr>
+{% if collapsible %}
+<details id="print-estimates-{{ t.id }}" data-print-panel open>
+  <summary class="fw-semibold mb-2">Printing estimates</summary>
+{% endif %}
+{% set estimate = t|print_estimate %}
+<dl class="row mb-0">
+  <dt class="col-5">Pages per Copy</dt>
+  <dd class="col-7">{{ estimate.pages_per_copy if estimate else 'Unavailable' }}</dd>
+  <dt class="col-5">Total Sheets</dt>
+  <dd class="col-7 mb-0">{{ estimate.total_sheets if estimate else 'Unavailable' }}</dd>
+</dl>
+{% if collapsible %}</details>{% endif %}
+{% endmacro %}
+
+{% macro status_badges(t) %}
+<span class="badge {{ STATUS_BADGE[t.status] }}">{{ STATUS_LABELS[t.status] }}</span>
+{% if t.status == 'waiting' and t.waiting_long %}
+<span class="badge pq-waiting-long">Waiting long</span>
+{% endif %}
 {% endmacro %}
 
 {# One small POST form with one button. "view" keeps the same filter after the click. #}
@@ -157,7 +183,7 @@
     <h2 class="h5 fw-bold">Now Printing</h2>
     <div class="card mb-3">
       <div class="card-body p-3">
-        {% if printing %}{{ ticket_info(printing) }}
+        {% if printing %}{{ ticket_info(printing, collapsible=true) }}
         {% elif head_number is none %}
             <p class="text-center text-body-secondary mb-0 py-3">Nothing to print, nobody in line. Enjoy the calm.</p>
         {% else %}
@@ -187,7 +213,7 @@
         <div class="table-responsive {{ scroll_class }}" tabindex="0" role="region" aria-label="{{ view_label }} requests. Scrolls sideways on small screens.">
           <table class="table pq-table align-middle mb-0">
             <caption class="visually-hidden">{{ view_label }} print requests in ticket order</caption>
-            <thead>
+            <thead class="pq-table-heading">
               <tr><th scope="col">No.</th><th scope="col">Name</th><th scope="col">Service</th><th scope="col">Requested</th><th scope="col">Details</th><th scope="col">Status</th><th scope="col">Actions</th></tr>
             </thead>
             <tbody>
@@ -199,7 +225,7 @@
                 <td class="text-nowrap">{{ t.created_at|local }}</td>
                 <td><button class="btn btn-link p-0" type="button" data-bs-toggle="modal"
                             data-bs-target="#details-{{ t.id }}" aria-label="View details for ticket {{ t.id }}">View Details</button></td>
-                <td><span class="badge {{ STATUS_BADGE[t.status] }}">{{ STATUS_LABELS[t.status] }}</span></td>
+                <td>{{ status_badges(t) }}</td>
                 <td>{{ row_actions(t, view, printing, head_number) }}</td>
               </tr>
               {% endfor %}
@@ -268,6 +294,11 @@
         if (!fresh) throw new Error("no dashboard in reply");
 
         if (showMessages) alertsBox.replaceChildren(...doc.querySelectorAll("main > .alert"));
+
+        for (const panel of fresh.querySelectorAll("[data-print-panel]")) {
+          const current = dashboard.querySelector(`#${panel.id}`);
+          if (current) panel.open = current.open;
+        }
 
         if (fresh.innerHTML !== dashboard.innerHTML) { // only touch the page when something changed
           const left = dashboard.querySelector(".pq-chips")?.scrollLeft || 0;

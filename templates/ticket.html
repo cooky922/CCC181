@@ -38,6 +38,14 @@
           <dt class="col-5 col-sm-4">Notes</dt><dd class="col-7 col-sm-8 mb-0">{{ ticket.notes }}</dd>
           {% endif %}
         </dl>
+        <hr>
+        {% set estimate = ticket|print_estimate %}
+        <dl class="row mb-0">
+          <dt class="col-5 col-sm-4">Pages per Copy</dt>
+          <dd class="col-7 col-sm-8">{{ estimate.pages_per_copy if estimate else 'Unavailable' }}</dd>
+          <dt class="col-5 col-sm-4">Total Sheets</dt>
+          <dd class="col-7 col-sm-8 mb-0">{{ estimate.total_sheets if estimate else 'Unavailable' }}</dd>
+        </dl>
       </div>
     </div>
 
