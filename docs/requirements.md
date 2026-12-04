@@ -22,7 +22,7 @@ A ★ marks a requirement that is specific to printing.
 | FR-04 | A requester can see their queue position and status being updated automatically on their ticket page. | Should | No | Built (Week 3), API: This week |
 | FR-05 | A requester can cancel their request while it is still waiting. | Must | Yes | Built (Week 3), API: This week |
 | FR-06 | A staff member can see all waiting requests in queue order, with each request's print specifications. | Must | Yes | Built (Week 3), API: This week |
-| FR-07 | A staff member can print the next request in the queue. | Must | Yes | Built (Week 3), API: This week |
+| FR-07 | A staff member can start the oldest waiting request for a service, even when staff act at the same time. | Must | Yes | Built (Week 3), Transactions: This week, API: This week |
 | FR-08 | A staff member can filter all print requests by status. | Should | No | Built (Week 3), API: This week |
 | FR-09 | A staff member can click "Mark as ready" on the request that is printing. | Must | Yes | Built (Week 3), API: This week |
 | FR-10 | A staff member can click "Mark as done" on requests that are ready to be picked up. | Must | Yes | Built (Week 3), API: This week |
@@ -32,7 +32,7 @@ A ★ marks a requirement that is specific to printing.
 | FR-14 | A staff member can add, rename, deactivate and delete services. | Should | Yes | Built (Week 4), API: This week |
 | FR-15 ★ | A requester can choose which pages of the PDF to print, or print all pages. | Could | Yes | This week |
 | FR-16 ★ | A requester can choose different print specifications for each page. | Won't (this semester) | Yes | Later |
-| FR-17 ★ | A staff member can print only one request at a time on each printer. | Must | Yes | Built (Week 3), API: This week |
+| FR-17 ★ | A staff member can print only one request at a time on each service. | Must | Yes | Built (Week 3), API: This week |
 | FR-18 ★ | A staff member can mark printing as unavailable with a reason (out of ink or out of paper), and a requester sees the notice and cannot submit a request until printing is available again. | Should | Yes | Later |
 | FR-19 ★ | A requester can print up to 20 pages per week, and further requests are refused once that limit is reached. | Could | Yes | Later |
 | FR-20 ★ | A staff member can place a request in the short-document queue or the long-document queue when there are two printers. | Could | Yes | Later |

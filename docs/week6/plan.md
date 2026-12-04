@@ -15,7 +15,7 @@
 | Q7 | What is the average printing time across all services, overall and today? | Staff (Renebel) | FR-24 | `printing time = ready_at - printing_at`. Today's average uses the local ready date. |
 | Q8 | **Staff report:** how many requests, copies, pages and sheets are in the selected Paper Usage totals? | Staff (Renebel) | FR-23 | SQL selects up to seven completion dates after applying the service, paper type, paper size and color mode filters. Python calculates the Totals tab. |
 | Q9 | **Staff report:** how do the filtered totals break down by paper type, size and color? | Staff (Renebel) | FR-23 | The Breakdown tab groups the same records in Python. Each tab displays one table. |
-| Q10 | Who is next to print for a service, and can two officers never get the same request? | Staff (Renebel) | FR-07, FR-17 | Transaction with a row lock (`FOR UPDATE SKIP LOCKED`) |
+| Q10 | Who is next to print for a service, and how do we keep one request printing at a time? | Staff (Renebel) | FR-07, FR-17 | Lock the service, check for a printing request, then lock its oldest waiting ticket with `FOR UPDATE SKIP LOCKED` and start it in the same transaction. The partial unique index limits printing to one request per service. |
 | Q11 | Which requests have a given status (waiting, printing, ready, done, cancelled)? | Staff (Renebel) | FR-08 | Filtered query with an index |
 | Q12 | How many selected pages are in each copy, and how many sheets will all copies use, before or after joining? | Requester (Pia), staff (Renebel) | FR-27 | Shared Python estimate from the saved or preview settings, with duplex rounding per copy. The Join form requests a preview through `POST /join/printing-estimate`. |
 
@@ -29,7 +29,7 @@
 | `GET /api/v1/tickets/{id}` | One ticket with its position in line | 200 | 404 | FR-03, FR-04 |
 | `PATCH /api/v1/tickets/{id}` | Change status (start printing, ready, done, cancel) | 200 | 404, 409, 422 | FR-05, FR-09, FR-10 |
 | `DELETE /api/v1/tickets/{id}` | Permanently remove a request | 204 | 404 | FR-13 |
-| `POST /api/v1/services/{id}/call-next` | Start printing the oldest waiting request for a service | 200 | 404, 409 | FR-07, FR-17 |
+| `POST /api/v1/services/{id}/call-next` | Start the oldest waiting request for an available service in one transaction. Return 409 for a busy service, an empty queue, or a locked queue head. | 200 | 404, 409 | FR-07, FR-17 |
 | `GET /api/v1/services/all` | List every service, including inactive ones, with a ticket count (staff view) | 200 | | FR-14 |
 | `POST /api/v1/services` | Add a service | 201 | 400, 409, 422 | FR-14 |
 | `PATCH /api/v1/services/{id}` | Rename a service or turn it on or off | 200 | 404, 409, 422 | FR-14 |

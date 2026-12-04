@@ -179,7 +179,8 @@
 
         <div class="col-12">
           <hr class="mt-0">
-          <details id="printing-estimates" data-url="{{ url_for('printing_estimate_preview') }}">
+          <p id="estimate-prompt" class="text-body-secondary mb-0">Choose a PDF to see estimates</p>
+          <details id="printing-estimates" data-url="{{ url_for('printing_estimate_preview') }}" hidden>
             <summary class="fw-bold">Printing Estimates</summary>
             <dl class="row mt-3 mb-0">
               <dt class="col-8">Pages per Copy</dt>
@@ -187,7 +188,7 @@
               <dt class="col-8">Total Sheets</dt>
               <dd class="col-4 text-end" id="estimated-sheets">—</dd>
             </dl>
-            <p id="estimate-status" class="form-text mb-0" role="status">Choose a PDF to see estimates.</p>
+            <p id="estimate-status" class="form-text mb-0" role="status"></p>
           </details>
         </div>
 
@@ -250,6 +251,7 @@
     const sideMode = document.getElementById("side_mode");
     const pageRange = document.getElementById("page_range");
     const copies = document.getElementById("copies");
+    const estimatePrompt = document.getElementById("estimate-prompt");
     const estimates = document.getElementById("printing-estimates");
     const estimatedPages = document.getElementById("estimated-pages");
     const estimatedSheets = document.getElementById("estimated-sheets");
@@ -270,8 +272,10 @@
       clearTimeout(estimateTimer);
       estimatedPages.textContent = "—";
       estimatedSheets.textContent = "—";
+      estimates.hidden = pageCount === null;
+      estimatePrompt.hidden = !estimates.hidden;
       if (pageCount === null) {
-        estimateStatus.textContent = "Choose a readable PDF to see estimates.";
+        estimateStatus.textContent = "";
         return;
       }
 

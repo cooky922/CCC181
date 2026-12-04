@@ -60,20 +60,25 @@
 {% endmacro %}
 
 {# One small POST form with one button. "view" keeps the same filter after the click. #}
-{% macro action(url, label, style, aria, view, disabled=False, hint='', confirm='') %}
+{% macro action(url, label, style, aria, view, disabled=False, hint='', confirm='', expected_status=None) %}
 <form method="post" action="{{ url }}" class="flex-fill"{% if confirm %} data-confirm="{{ confirm }}"{% endif %}>
   <input type="hidden" name="view" value="{{ view }}">
+  {% if selected is not none %}<input type="hidden" name="selected_service_id" value="{{ selected }}">{% endif %}
+  {% if expected_status is not none %}<input type="hidden" name="expected_status" value="{{ expected_status }}">{% endif %}
   <button type="submit" class="btn {{ style }} w-100 fw-bolder" aria-label="{{ aria }}"
           {% if disabled %}disabled title="{{ hint }}"{% endif %}>{{ label }}</button>
 </form>
 {% endmacro %}
 
-{% macro row_actions(t, view, printing, head_number) %}
+{% macro row_actions(t, view, service, printing, head_number) %}
 {% if t.status == 'waiting' %}
-  {% set blocked = printing or t.id != head_number %}
+  {% set unavailable = not service or not service.active %}
+  {% set blocked = unavailable or printing or t.id != head_number %}
+  {% set hint = 'This service is unavailable.' if unavailable else
+      ('Ticket #' ~ printing.id ~ ' is still printing. Mark it as ready first.') if printing else
+      ('Ticket #' ~ head_number ~ ' goes first.') if head_number else 'Check the queue and try again.' %}
   <div class="d-flex gap-2">
-    {{ action(url_for('staff_action', ticket_id=t.id, action='start'), 'Print', 'btn-sm btn-primary', 'Print ticket ' ~ t.id, view, blocked,
-              ('Ticket #' ~ printing.id ~ ' is still printing. Mark it as ready first.') if printing else ('Ticket #' ~ head_number ~ ' goes first.')) }}
+    {{ action(url_for('staff_action', ticket_id=t.id, action='start'), 'Print', 'btn-sm btn-primary', 'Print ticket ' ~ t.id, view, blocked, hint) }}
     {{ action(url_for('staff_action', ticket_id=t.id, action='cancel'), 'Cancel', 'btn-sm btn-outline-danger', 'Cancel ticket ' ~ t.id, view) }}
   </div>
 {% elif t.status == 'ready' %}
@@ -83,7 +88,7 @@
 {% endif %}
 <div class="d-flex{% if t.status in ('waiting', 'ready', 'printing') %} mt-2{% endif %}">
   {{ action(url_for('delete_ticket', ticket_id=t.id), 'Delete', 'btn-sm btn-outline-secondary', 'Delete ticket ' ~ t.id, view, false, '',
-            'Delete ticket ' ~ t.id ~ '? This cannot be undone.') }}
+            'Delete ticket ' ~ t.id ~ '? This cannot be undone.', expected_status=t.status) }}
 </div>
 {% endmacro %}
 
@@ -107,9 +112,9 @@
 {% endmacro %}
 
 {% block content %}
-<div class="d-flex flex-column flex-sm-row justify-content-sm-between align-items-start align-items-sm-center gap-2 mb-3">
+<div class="d-flex flex-column flex-sm-row justify-content-sm-between align-items-start align-items-sm-center gap-3 gap-sm-2 mb-3">
   <h1 class="h3 fw-bolder special-underline mb-0">Staff Dashboard</h1>
-  <div class="d-flex flex-wrap align-items-center gap-2">
+  <div class="d-flex flex-wrap align-items-center gap-2 mw-100">
     {# Only on wide screens, where the Now Printing area can sit beside or above the table. #}
     <div class="d-none d-lg-flex align-items-center gap-2" id="layout-toggle">
       <span class="small text-body-secondary" id="layout-label">Printing area</span>
@@ -134,7 +139,18 @@
         </button>
       </div>
     </div>
-    <a class="btn btn-outline-primary fw-bold" href="{{ url_for('services_list') }}">Manage services</a>
+    <div class="d-flex flex-wrap align-items-center gap-2 mw-100">
+      <label for="staff-service" class="visually-hidden">Service</label>
+      <select class="form-select border-primary text-primary fw-bold w-auto mw-100" id="staff-service" name="service_id">
+        <option value=""{% if selected is none %} selected{% endif %}>All services</option>
+        {% for service in services.values() %}
+        <option value="{{ service.id }}"{% if selected == service.id %} selected{% endif %}>
+          {{ service.name }}{% if not service.active %} (inactive){% endif %}
+        </option>
+        {% endfor %}
+      </select>
+      <a class="btn btn-outline-primary fw-bold" href="{{ url_for('services_list') }}">Manage services</a>
+    </div>
   </div>
 </div>
 
@@ -181,26 +197,40 @@
   {# LEFT COLUMN SIDE #}
   <div class="col-12 col-lg-5 pq-printing">
     <h2 class="h5 fw-bold">Now Printing</h2>
-    <div class="card mb-3">
-      <div class="card-body p-3">
-        {% if printing %}{{ ticket_info(printing, collapsible=true) }}
-        {% elif head_number is none %}
-            <p class="text-center text-body-secondary mb-0 py-3">Nothing to print, nobody in line. Enjoy the calm.</p>
-        {% else %}
-            <p class="text-center text-body-secondary mb-0 py-3">The printer is ready when you are. Press Print next to start.</p>
-        {% endif %}
+    {% for service in services.values() if selected == service.id or
+           (selected is none and (service.active or printing.get(service.id) or waiting_heads.get(service.id))) %}
+    {% set current = printing.get(service.id) %}
+    {% set head_number = waiting_heads.get(service.id) %}
+    <section class="mb-3" aria-labelledby="printing-service-{{ service.id }}">
+      <h3 class="h6 fw-semibold" id="printing-service-{{ service.id }}">{{ service.name }}</h3>
+      <div class="card mb-2">
+        <div class="card-body p-3">
+          {% if current %}{{ ticket_info(current, collapsible=true) }}
+          {% elif not service.active %}
+          <p class="text-body-secondary mb-0">This service is unavailable.</p>
+          {% elif head_number is none %}
+          <p class="text-body-secondary mb-0">No one is waiting.</p>
+          {% else %}
+          <p class="text-body-secondary mb-0">The printer is ready.</p>
+          {% endif %}
+        </div>
       </div>
-    </div>
-
-    {# Only the button that makes sense is shown. #}
-    {% if printing %}
-    {{ action(url_for('staff_action', ticket_id=printing.id, action='ready'), 'Mark as ready for pickup', 'btn-primary', 'Mark ticket ' ~ printing.id ~ ' as ready for pickup', view) }}
-    {% elif head_number is not none %}
-    <form method="post" action="{{ url_for('staff_call_next') }}">
-      <input type="hidden" name="view" value="{{ view }}">
-      <button type="submit" class="btn btn-primary w-100 fw-bolder">Print next (#{{ head_number }})</button>
-    </form>
-    {% endif %}
+      {% if current %}
+      {{ action(url_for('staff_action', ticket_id=current.id, action='ready'), 'Mark as ready for pickup', 'btn-primary', 'Mark ticket ' ~ current.id ~ ' as ready for pickup', view) }}
+      {% elif service.active %}
+      <form method="post" action="{{ url_for('staff_call_next') }}">
+        <input type="hidden" name="view" value="{{ view }}">
+        <input type="hidden" name="service_id" value="{{ service.id }}">
+        {% if selected is not none %}<input type="hidden" name="selected_service_id" value="{{ selected }}">{% endif %}
+        {% if head_number is not none %}<input type="hidden" name="ticket_id" value="{{ head_number }}">{% endif %}
+        <button type="submit" class="btn btn-primary w-100 fw-bolder" aria-label="Print next for {{ service.name }}"
+                {% if head_number is none %}disabled{% endif %}>Print next{% if head_number is not none %} (#{{ head_number }}){% endif %}</button>
+      </form>
+      {% endif %}
+    </section>
+    {% else %}
+    <div class="card"><p class="card-body text-body-secondary mb-0">No printing services are available.</p></div>
+    {% endfor %}
   </div>
 
   {# RIGHT COLUMN SIDE #}
@@ -218,15 +248,18 @@
             </thead>
             <tbody>
               {% for t in rows %}
+              {% set service = services.get(t.service_id) %}
+              {% set current = printing.get(t.service_id) %}
+              {% set head_number = waiting_heads.get(t.service_id) %}
               <tr>
                 <th scope="row">#{{ t.id }}</th>
-                <td>{{ t.requester_first_name }} {{ t.requester_last_name }}{% if t.id == head_number and not printing %} <span class="badge text-bg-light border">Next</span>{% endif %}</td>
+                <td>{{ t.requester_first_name }} {{ t.requester_last_name }}{% if service and service.active and t.id == head_number and not current %} <span class="badge text-bg-light border">Next</span>{% endif %}</td>
                 <td>{{ t.service_name }}</td>
                 <td class="text-nowrap">{{ t.created_at|local }}</td>
                 <td><button class="btn btn-link p-0" type="button" data-bs-toggle="modal"
                             data-bs-target="#details-{{ t.id }}" aria-label="View details for ticket {{ t.id }}">View Details</button></td>
                 <td>{{ status_badges(t) }}</td>
-                <td>{{ row_actions(t, view, printing, head_number) }}</td>
+                <td>{{ row_actions(t, view, service, current, head_number) }}</td>
               </tr>
               {% endfor %}
             </tbody>
@@ -249,6 +282,21 @@
 {% endblock %}
 {% block scripts %}
 <script>
+  (() => {
+    const serviceFilter = document.getElementById("staff-service");
+    serviceFilter.addEventListener("change", () => {
+      const url = new URL(location.href);
+      if (serviceFilter.value) url.searchParams.set("service_id", serviceFilter.value);
+      else url.searchParams.delete("service_id");
+      location.assign(url);
+    });
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted) {
+        serviceFilter.selectedIndex = Array.from(serviceFilter.options).findIndex((option) => option.defaultSelected);
+      }
+    });
+  })();
+
   (() => {
     const dashboard = document.getElementById("dashboard");
     const buttons = document.querySelectorAll("[data-layout-choice]");
@@ -312,8 +360,9 @@
       // Print, Cancel, Mark done, Print next, Mark as ready
       dashboard.addEventListener("submit", async (event) => {
         const form = event.target;
-        if (!form.matches("form[method=post]") || busy) return;
+        if (!form.matches("form[method=post]")) return;
         event.preventDefault();
+        if (busy) return;
         busy = true;
         if (event.submitter) event.submitter.disabled = true; // no double clicks
         try {

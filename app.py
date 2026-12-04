@@ -22,13 +22,13 @@ from queries import (
     get_average_times,
     get_daily_request_summary,
     get_daily_service_report,
-    get_first_waiting_ticket,
+    print_next,
     get_printed_requests,
-    get_printing_ticket,
-    get_printing_ticket_details,
     get_queue_position,
     get_ticket_counts_by_status,
+    get_ticket_for_update,
     get_ticket_list,
+    get_waiting_heads,
 )
 from utils import (
     calculate_print_estimate,
@@ -243,12 +243,15 @@ def ticket_status(ticket_id):
 
 @app.post("/queue/<int:ticket_id>/leave")
 def leave(ticket_id):
-    t = db.get_or_404(Ticket, ticket_id)
+    t = get_ticket_for_update(ticket_id)
+    if t is None:
+        abort(404)
     if t.status != "waiting":
+        db.session.rollback()
         flash("Only a request that is still waiting can be cancelled.", "warning")
         return redirect(url_for("ticket", ticket_id=ticket_id))
     t.status = "cancelled"  # soft delete: the row stays for reports
-    t.finished_at = func.now()
+    t.finished_at = func.statement_timestamp()
     delete_pdf(t)
     db.session.commit()
     flash(f"Request #{ticket_id} was cancelled. You can send a new request anytime.", "info")
@@ -478,11 +481,15 @@ def chosen_filter(value):
 @app.get("/staff")
 def staff_dashboard():
     view = chosen_filter(request.args.get("status"))
+    services = {service.id: service for service in all_services()}
     service_id = request.args.get("service_id", type=int)
+    if service_id not in services:
+        service_id = None
     rows = get_ticket_list(status=None if view == "all" else view, service_id=service_id)
     counts = get_ticket_counts_by_status(service_id)
-    printing = get_printing_ticket_details()
-    first_waiting = get_first_waiting_ticket()
+    printing = {
+        ticket.service_id: ticket for ticket in get_ticket_list("printing", service_id)
+    }
     return render_template(
         "staff.html",
         printing=printing,
@@ -491,9 +498,9 @@ def staff_dashboard():
         filters=FILTERS,
         view=view,
         view_label=dict(FILTERS)[view],
-        head_number=first_waiting.id if first_waiting else None,
-        c=counts if counts else None,
-        # services=get_all_services()
+        waiting_heads=get_waiting_heads(service_id),
+        c=counts,
+        services=services,
         selected=service_id,
     )
 
@@ -532,34 +539,46 @@ def staff_reports():
 
 
 def back_to_dashboard():
-    """Return to the dashboard with the same filter the staff member was looking at."""
-    return redirect(url_for("staff_dashboard", status=chosen_filter(request.form.get("view"))))
+    return redirect(url_for(
+        "staff_dashboard",
+        status=chosen_filter(request.form.get("view")),
+        service_id=request.form.get("selected_service_id", type=int),
+    ))
 
-def start_printing(ticket_id=None):
-    """Move the oldest waiting request to printing."""
-    next_waiting_ticket = get_first_waiting_ticket()
-    printing_ticket = get_printing_ticket()
-    if printing_ticket:
-        flash(f"Ticket #{printing_ticket.id} is still printing. Mark it as ready first.", "warning")
-    elif not next_waiting_ticket:
-        flash("No one is waiting.", "info")
-    elif ticket_id is not None and next_waiting_ticket.id != ticket_id:
-        flash(f"First come, first served: ticket #{next_waiting_ticket.id} goes first.", "warning")
-    else:
-        t = next_waiting_ticket
-        t.status = "printing"
-        t.printing_at = func.now()  # the database fills in the time
-        try:
-            db.session.commit()
-            flash(f"Ticket #{t.id} is now printing.", "info")
-        except IntegrityError:
-            # Two staff clicked at once: the database allows only one printing ticket.
-            db.session.rollback()
-            flash("Another request is already printing.", "warning")
+def start_printing(service_id=None, ticket_id=None):
+    if service_id is not None and not 0 < service_id <= MAX_ID:
+        flash("Choose an available service.", "warning")
+        return
+    if ticket_id is not None and not 0 < ticket_id <= MAX_ID:
+        flash("That request is no longer waiting. Check the queue and try again.", "warning")
+        return
+
+    try:
+        outcome, number = print_next(service_id=service_id, expected_ticket_id=ticket_id)
+    except IntegrityError as error:
+        if getattr(getattr(error.orig, "diag", None), "constraint_name", None) != "uq_tickets_one_printing":
+            raise
+        flash("Another request for this service is already printing.", "warning")
+        return
+
+    messages = {
+        "started": (f"Ticket #{number} is now printing.", "info"),
+        "busy": (f"Ticket #{number} is still printing. Mark it as ready first.", "warning"),
+        "empty": ("No one is waiting for that service.", "info"),
+        "unavailable": ("That service is unavailable.", "warning"),
+        "stale": (f"Ticket #{number} is no longer waiting for this service. Check the queue.", "warning"),
+        "not_first": (f"First come, first served. Ticket #{number} goes first.", "warning"),
+        "retry": (f"Ticket #{number} is being updated. Check the queue and try again.", "warning"),
+    }
+    flash(*messages[outcome])
 
 @app.post("/staff/call-next")
 def staff_call_next():
-    start_printing()
+    service_id = request.form.get("service_id", type=int)
+    if service_id is None:
+        flash("Choose a service to print next.", "warning")
+    else:
+        start_printing(service_id=service_id, ticket_id=request.form.get("ticket_id", type=int))
     return back_to_dashboard()
 
 @app.post("/staff/tickets/<int:ticket_id>/<action>")
@@ -567,37 +586,41 @@ def staff_action(ticket_id, action):
     # Data-changing actions use POST, and the server re-checks every rule.
     if action not in ("start", "ready", "done", "cancel"):
         abort(404)
-    t = db.get_or_404(Ticket, ticket_id)
+    if action == "start":
+        start_printing(ticket_id=ticket_id)
+        return back_to_dashboard()
+
+    t = get_ticket_for_update(ticket_id)
+    if t is None:
+        abort(404)
     status = t.status
 
-    if action == "start":
-        if status != "waiting":
-            flash(f"Ticket #{ticket_id} is not waiting.", "warning")
-        else:
-            start_printing(ticket_id)
-    elif action == "ready":
+    if action == "ready":
         if status != "printing":
+            db.session.rollback()
             flash("Only the request that is printing can be marked ready.", "warning")
         else:
             t.status = "ready"
-            t.ready_at = func.now()
+            t.ready_at = func.statement_timestamp()
             db.session.commit()
             flash(f"Ticket #{ticket_id} is ready for pickup.", "success")
     elif action == "done":
         if status != "ready":
+            db.session.rollback()
             flash("Only a ready request can be marked done.", "warning")
         else:
             t.status = "done"
-            t.finished_at = func.now()
+            t.finished_at = func.statement_timestamp()
             delete_pdf(t)
             db.session.commit()
             flash(f"Ticket #{ticket_id} is done.", "success")
     else:  # cancel
         if status != "waiting":
+            db.session.rollback()
             flash("Only a waiting request can be cancelled.", "warning")
         else:
             t.status = "cancelled"
-            t.finished_at = func.now()
+            t.finished_at = func.statement_timestamp()
             delete_pdf(t)
             db.session.commit()
             flash(f"Ticket #{ticket_id} was cancelled.", "info")
@@ -606,7 +629,14 @@ def staff_action(ticket_id, action):
 @app.post("/staff/tickets/<int:ticket_id>/delete")
 def delete_ticket(ticket_id):
     """Hard delete: the PDF goes first, then the ticket row. The user row stays."""
-    t = db.get_or_404(Ticket, ticket_id)
+    t = get_ticket_for_update(ticket_id)
+    if t is None:
+        abort(404)
+    expected_status = request.form.get("expected_status")
+    if expected_status is not None and t.status != expected_status:
+        db.session.rollback()
+        flash("This request's status changed. Check its details before deleting it.", "warning")
+        return back_to_dashboard()
     delete_pdf(t)
     db.session.delete(t)
     db.session.commit()

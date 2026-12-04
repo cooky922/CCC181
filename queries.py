@@ -1,6 +1,6 @@
 """SQL queries for the queue, written with text() and named parameters."""
-from sqlalchemy import text
-from models import db, Ticket
+from sqlalchemy import func, text
+from models import Service, Ticket, db
 
 ## Staff queries
 STAFF_TICKET_LIST = text("""
@@ -77,29 +77,78 @@ def get_ticket_counts_by_status(service_id=None):
     )
     return result.mappings().first()
 
-def get_first_waiting_ticket():
-    """The first request in the waiting queue, or None."""
+WAITING_HEADS = text("""
+    SELECT DISTINCT ON (service_id) service_id, id
+    FROM tickets
+    WHERE status = 'waiting'
+      AND (CAST(:service_id AS INTEGER) IS NULL OR service_id = :service_id)
+    ORDER BY service_id, created_at, id
+""")
+
+
+def get_waiting_heads(service_id=None):
+    return dict(db.session.execute(WAITING_HEADS, {"service_id": service_id}).all())
+
+
+def get_ticket_for_update(ticket_id):
     return db.session.scalar(
-        db.select(Ticket)
-        .where(Ticket.status == "waiting")
-        .order_by(Ticket.created_at, Ticket.id)
-        .limit(1)
+        db.select(Ticket).where(Ticket.id == ticket_id).with_for_update()
     )
 
-def get_printing_ticket():
-    """The one request being printed right now, or None."""
-    return db.session.scalar(db.select(Ticket).where(Ticket.status == "printing"))
 
-def get_printing_ticket_details():
-    """Return the joined printing ticket details expected by staff.html."""
-    result = db.session.execute(
-        STAFF_TICKET_LIST,
-        {
-            "status": "printing",
-            "service_id": None,
-        },
-    )
-    return result.mappings().first()
+def print_next(service_id=None, expected_ticket_id=None):
+    """Start the oldest waiting request, checking the displayed ticket when supplied."""
+    session = db.session()
+    try:
+        if service_id is None:
+            service_id = session.scalar(
+                db.select(Ticket.service_id).where(Ticket.id == expected_ticket_id)
+            )
+            if service_id is None:
+                return "stale", expected_ticket_id
+
+        # Serialize starts for a service by locking its row before any ticket.
+        active = session.scalar(
+            db.select(Service.active).where(Service.id == service_id).with_for_update()
+        )
+        if not active:
+            return "unavailable", None
+
+        printing_id = session.scalar(
+            db.select(Ticket.id).filter_by(service_id=service_id, status="printing")
+        )
+        if printing_id is not None:
+            return "busy", printing_id
+
+        waiting = (
+            db.select(Ticket)
+            .filter_by(service_id=service_id, status="waiting")
+            .order_by(Ticket.created_at, Ticket.id)
+            .limit(1)
+        )
+        head_id = session.scalar(waiting.with_only_columns(Ticket.id))
+        if expected_ticket_id is not None and expected_ticket_id != head_id:
+            still_waiting = session.scalar(
+                db.select(Ticket.id).filter_by(
+                    id=expected_ticket_id, service_id=service_id, status="waiting"
+                )
+            )
+            return ("not_first", head_id) if still_waiting is not None else ("stale", expected_ticket_id)
+        if head_id is None:
+            return "empty", None
+
+        # Limit SKIP LOCKED to the queue head so a locked ticket cannot be overtaken.
+        ticket = session.scalar(waiting.where(Ticket.id == head_id).with_for_update(skip_locked=True))
+        if ticket is None:
+            return "retry", head_id
+
+        ticket.status = "printing"
+        ticket.printing_at = func.now()
+        session.commit()
+        return "started", head_id
+    finally:
+        if session.in_transaction():
+            session.rollback()
 
 ## My Place queries
 POSITION = text("""
