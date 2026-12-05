@@ -6,7 +6,7 @@
 
 | # | Question | Who asks | Requirement | Kind of query |
 | --- | --- | --- | --- | --- |
-| Q1 | Who is waiting, with their name, service and print settings, in the order they arrived? | Staff (Renebel) | FR-06 | JOIN of three tables (`tickets`, `users`, `services`) |
+| Q1 | Who is waiting, with their full name, service and print settings, in the order they arrived? | Staff (Renebel) | FR-06 | JOIN of three tables (`tickets`, `users`, `services`) using `users.name` |
 | Q2 | What number am I, out of how many waiting? | Requester (Pia) | FR-03, FR-04 | Window function (`ROW_NUMBER` / `COUNT OVER`) |
 | Q3 | How many requests joined, were picked up, or were cancelled on up to seven recent dates with requests? What share was picked up? | Staff (Renebel) | FR-22 | Group by local request date, count current statuses with `FILTER`, and apply `LIMIT 7`. The Overall row sums those counts and divides total done by total joined. |
 | Q4 | How many requests did each service receive today, and how long did customers wait? | Staff (Renebel) | FR-22 | `LEFT JOIN` keeps services with zero requests. The interval average uses ready and done requests. |
@@ -24,9 +24,9 @@
 | Method and path | Purpose | Success | Errors | Requirement |
 | --- | --- | --- | --- | --- |
 | `GET /api/v1/services` | List active services | 200 | | FR-01 |
-| `GET /api/v1/tickets?status=waiting&service_id=1&limit=20&offset=0` | List tickets, filtered and paged | 200 | 400 | FR-06, FR-08 |
-| `POST /api/v1/tickets` | Join the queue | 201 | 400, 422 | FR-01, FR-02 |
-| `GET /api/v1/tickets/{id}` | One ticket with its position in line | 200 | 404 | FR-03, FR-04 |
+| `GET /api/v1/tickets?status=waiting&service_id=1&limit=20&offset=0` | List tickets with the requester's full `name`, filtered and paged | 200 | 400 | FR-06, FR-08 |
+| `POST /api/v1/tickets` | Join the queue with the requester's full `name` and return the created ticket | 201 | 400, 422 | FR-01, FR-02 |
+| `GET /api/v1/tickets/{id}` | One ticket with the requester's full `name` and its position in line | 200 | 404 | FR-03, FR-04 |
 | `PATCH /api/v1/tickets/{id}` | Change status (start printing, ready, done, cancel) | 200 | 404, 409, 422 | FR-05, FR-09, FR-10 |
 | `DELETE /api/v1/tickets/{id}` | Permanently remove a request | 204 | 404 | FR-13 |
 | `POST /api/v1/services/{id}/call-next` | Start the oldest waiting request for an available service in one transaction. Return 409 for a busy service, an empty queue, or a locked queue head. | 200 | 404, 409 | FR-07, FR-17 |

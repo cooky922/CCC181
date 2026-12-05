@@ -9,7 +9,6 @@ from sqlalchemy import (
     Integer,
     String, 
     Text, 
-    UniqueConstraint, 
     func, 
     text, 
     true
@@ -22,8 +21,7 @@ class User(db.Model):
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    first_name: Mapped[str] = mapped_column(String(60))
-    last_name: Mapped[str] = mapped_column(String(60))
+    name: Mapped[str] = mapped_column(String(150))
     role: Mapped[str] = mapped_column(
         String(20), 
         default="requester", 
@@ -36,10 +34,14 @@ class User(db.Model):
     )
 
     __table_args__ = (
-        CheckConstraint("length(trim(first_name)) > 0", name="ck_users_first_name"),
-        CheckConstraint("length(trim(last_name)) > 0", name="ck_users_last_name"),
+        # Match the whitespace recognized by Python's str.split().
+        CheckConstraint(
+            "name <> '' AND name = btrim(regexp_replace(name, "
+            r"U&'[\0009-\000D\001C-\0020\0085\00A0\1680\2000-\200A\2028\2029\202F\205F\3000]+', ' ', 'g'))",
+            name="ck_users_name",
+        ),
         CheckConstraint("role IN ('requester', 'staff')", name="ck_users_role"),
-        UniqueConstraint("first_name", "last_name", name="uq_users_first_name_last_name"),
+        Index("uq_users_name_ci", func.lower(name), unique=True),
     )
 
 class Service(db.Model):

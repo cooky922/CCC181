@@ -24,7 +24,7 @@
 {% macro ticket_info(t, collapsible=false) %}
 <dl class="row mb-0">
   <dt class="col-5">Ticket number</dt><dd class="col-7">#{{ t.id }}</dd>
-  <dt class="col-5">Requester</dt><dd class="col-7">{{ t.requester_first_name }} {{ t.requester_last_name }}</dd>
+  <dt class="col-5">Requester</dt><dd class="col-7">{{ t.requester_name }}</dd>
   <dt class="col-5">Service</dt><dd class="col-7">{{ t.service_name }}</dd>
   <dt class="col-5">Requested</dt><dd class="col-7">{{ t.created_at|local }}</dd>
   <dt class="col-5">Status</dt>
@@ -253,7 +253,7 @@
               {% set head_number = waiting_heads.get(t.service_id) %}
               <tr>
                 <th scope="row">#{{ t.id }}</th>
-                <td>{{ t.requester_first_name }} {{ t.requester_last_name }}{% if service and service.active and t.id == head_number and not current %} <span class="badge text-bg-light border">Next</span>{% endif %}</td>
+                <td>{{ t.requester_name }}{% if service and service.active and t.id == head_number and not current %} <span class="badge text-bg-light border">Next</span>{% endif %}</td>
                 <td>{{ t.service_name }}</td>
                 <td class="text-nowrap">{{ t.created_at|local }}</td>
                 <td><button class="btn btn-link p-0" type="button" data-bs-toggle="modal"

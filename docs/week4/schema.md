@@ -1,4 +1,6 @@
 # Paprintco Schema Design
+
+This document records the Week 4 schema. Week 6 replaced the two user name fields with one `name` field, and added three new ticket fields related to page count and page control. See [Database Schema Changes](../requirements.md#database-schema-changes).
  
 ## 2a. Find the nouns in your requirements
  

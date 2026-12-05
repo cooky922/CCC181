@@ -24,8 +24,7 @@ SELECT t.id,
        t.printing_at,
        t.ready_at,
        t.finished_at,
-       u.first_name AS requester_first_name,
-       u.last_name  AS requester_last_name,
+       u.name       AS requester_name,
        s.name       AS service_name
 FROM tickets AS t
 JOIN users AS u

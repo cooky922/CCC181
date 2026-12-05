@@ -32,20 +32,12 @@
           {{ err('service_id') }}
         </div>
 
-        <div class="col-12 col-sm-6">
-          <label for="first_name" class="form-label fw-bolder">First name</label>
-          <input id="first_name" name="first_name" type="text" autocomplete="given-name" required maxlength="60"
-                 placeholder="e.g. Maria" data-clean-name
-                 class="form-control {{ bad('first_name') }}" value="{{ form.get('first_name', '') }}" {{ desc('first_name') }}>
-          {{ err('first_name') }}
-        </div>
-
-        <div class="col-12 col-sm-6">
-          <label for="last_name" class="form-label fw-bolder">Last name</label>
-          <input id="last_name" name="last_name" type="text" autocomplete="family-name" required maxlength="60"
-                 placeholder="e.g. Dela Cruz" data-clean-name
-                 class="form-control {{ bad('last_name') }}" value="{{ form.get('last_name', '') }}" {{ desc('last_name') }}>
-          {{ err('last_name') }}
+        <div class="col-12">
+          <label for="name" class="form-label fw-bolder">Full Name</label>
+          <input id="name" name="name" type="text" autocomplete="name" required maxlength="150"
+                 placeholder="e.g. Maria Dela Cruz"
+                 class="form-control {{ bad('name') }}" value="{{ form.get('name', '') }}" {{ desc('name') }}>
+          {{ err('name') }}
         </div>
 
         <div class="col-12">

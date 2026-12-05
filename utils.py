@@ -1,12 +1,211 @@
 from collections import defaultdict
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+import os
 import re
+import uuid
 
+from pypdf import PdfReader
+from werkzeug.utils import secure_filename
+
+
+# Paths and validation limits
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
+SAVED_PDF = re.compile(r"^[0-9a-f]{32}\.pdf$")
+MAX_ID = 2147483647  # PostgreSQL's largest signed integer
 PAGE_RANGE_MAX_LENGTH = 150
 PAGE_RANGE_PATTERN = re.compile(
     r"^[1-9][0-9]*(?:\s*-\s*[1-9][0-9]*)?(?:\s*,\s*[1-9][0-9]*(?:\s*-\s*[1-9][0-9]*)?)*$"
 )
 
+
+# Print settings
+COLOR_MODES = ["Grayscale", "Colored"]
+PAPER_TYPES = ["Bond Paper", "Photo Paper", "Sticker Paper", "Vellum Paper", "Cardstock"]
+PAPER_SIZES = ["Short", "A4", "Long"]
+DOUBLE_SIDED_PAPER_TYPES = {"Bond Paper", "Cardstock", "Vellum Paper"}
+SIDE_MODES = [
+    ("single", "Single-sided"),
+    ("double", "Double-sided (back-to-back)"),
+]
+
+
+# Ticket display and staff filters
+STATUS_DISPLAY = {
+    "waiting": {
+        "label": "Waiting",
+        "badge": "text-bg-warning",
+        "color": "text-warning-emphasis",
+    },
+    "printing": {
+        "label": "Printing",
+        "badge": "text-bg-primary",
+        "color": "text-primary-emphasis",
+    },
+    "ready": {
+        "label": "Ready for pickup",
+        "badge": "text-bg-success",
+        "color": "text-success-emphasis",
+    },
+    "done": {
+        "label": "Done",
+        "badge": "text-bg-dark",
+        "color": "text-dark-emphasis",
+    },
+    "cancelled": {
+        "label": "Cancelled",
+        "badge": "text-bg-danger",
+        "color": "text-danger-emphasis",
+    },
+}
+
+STATUS_TEMPLATE_CONTEXT = {
+    "STATUS_LABELS": {status: display["label"] for status, display in STATUS_DISPLAY.items()},
+    "STATUS_BADGE": {status: display["badge"] for status, display in STATUS_DISPLAY.items()},
+    "STATUS_COLOR": {status: display["color"] for status, display in STATUS_DISPLAY.items()},
+}
+
+STAFF_FILTERS = {
+    "waiting": "Waiting",
+    "ready": "Ready",
+    "done": "Done",
+    "cancelled": "Cancelled",
+    "all": "All requests",
+}
+CHIP_STYLE = {status: f"chip-{status}" for status in STAFF_FILTERS}
+
+
+def chosen_filter(value):
+    return value if value in STAFF_FILTERS else "waiting"
+
+
+def describe_ticket(ticket, position=None, in_line=None):
+    """Build the status information shown on the requester's My Place page."""
+    status = ticket.status
+    match status:
+        case "waiting":
+            if position == 1:
+                message = "You're next!"
+            elif position is not None and in_line is not None:
+                message = f"You are number {position} of {in_line} in line"
+            else:
+                message = "Your place in the queue is being updated."
+        case "printing":
+            message = "Your request is being printed."
+        case "ready":
+            message = "Ready! Please pick it up at the printing station."
+        case "done":
+            message = "Completed. Thank you!"
+        case _:
+            message = "This request was cancelled."
+
+    return {
+        "status": status,
+        **STATUS_DISPLAY[status],
+        "position": position,
+        "in_line": in_line,
+        "message": message,
+    }
+
+
+# Text and time formatting
+PH_TIME = timezone(timedelta(hours=8))  # Philippine time has no daylight saving
+
+
+def clean_name(text):
+    """Collapse whitespace while preserving capitalization."""
+    return " ".join(text.split())
+
+
+def clock():
+    return datetime.now().strftime("%I:%M %p").lstrip("0")
+
+
+def local_time(value):
+    """Show a database time in Philippine time, e.g. Nov 16, 08:01 AM."""
+    return value.astimezone(PH_TIME).strftime("%b %d, %I:%M %p") if value else ""
+
+
+def report_duration(value):
+    if value is None:
+        return "—"
+    minutes, seconds = divmod(round(value.total_seconds()), 60)
+    return f"{minutes} min {seconds:02d} sec" if minutes else f"{seconds} sec"
+
+
+# PDF validation and storage
+def validate_pdf_upload(upload, *, joining=False):
+    if not upload.filename.lower().endswith(".pdf"):
+        message = "Only PDF files are accepted."
+        if joining:
+            message += " Save or export your file as a PDF first."
+        raise ValueError(message)
+    if joining and len(secure_filename(upload.filename)) > 255:
+        raise ValueError("That file name is too long. Rename it to under 255 characters.")
+    if upload.stream.read(5) != b"%PDF-":
+        raise ValueError("That file does not look like a valid PDF.")
+
+
+def read_pdf_page_count(stream):
+    stream.seek(0)
+    try:
+        reader = PdfReader(stream, strict=False)
+        if reader.is_encrypted and not reader.decrypt(""):
+            raise ValueError(
+                "Password-protected PDFs are not supported. Upload an unlocked PDF."
+            )
+        count = len(reader.pages)
+    except Exception as exc:
+        if isinstance(exc, ValueError) and str(exc).startswith("Password-protected"):
+            raise
+        raise ValueError(
+            "We could not read this PDF. Please export it again as a valid, unlocked PDF."
+        ) from exc
+    finally:
+        stream.seek(0)
+
+    if count < 1:
+        raise ValueError("The uploaded PDF must contain at least one page.")
+    return count
+
+
+def saved_pdf(name):
+    """Return the name of a safe, previously saved PDF still on disk."""
+    if SAVED_PDF.match(name or "") and os.path.exists(os.path.join(UPLOAD_DIR, name)):
+        return name
+    return None
+
+
+def count_saved_pdf_pages(stored_name):
+    with open(os.path.join(UPLOAD_DIR, stored_name), "rb") as pdf_file:
+        return read_pdf_page_count(pdf_file)
+
+
+def _remove_saved_pdf(stored_name):
+    path = os.path.join(UPLOAD_DIR, stored_name)
+    if os.path.exists(path):
+        os.remove(path)
+
+
+def save_pdf(upload, *, replaces=None):
+    """Save a validated upload and replace its previous pending PDF, if any."""
+    upload.stream.seek(0)
+    stored_name = f"{uuid.uuid4().hex}.pdf"
+    upload.save(os.path.join(UPLOAD_DIR, stored_name))
+    if replaces:
+        _remove_saved_pdf(replaces)
+    return stored_name, secure_filename(upload.filename) or "document.pdf"
+
+
+def delete_pdf(ticket):
+    """Delete the ticket's PDF from the server and forget its name (FR-12)."""
+    if ticket.stored_name:
+        _remove_saved_pdf(ticket.stored_name)
+        ticket.stored_name = None
+
+
+# Page selection, print estimates, and paper usage
 def _parse_page_range(value, page_count):
     raw = (value or "").strip()
     if not raw or raw.lower() in {"all", "all pages"}:

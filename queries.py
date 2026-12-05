@@ -1,6 +1,28 @@
 """SQL queries for the queue, written with text() and named parameters."""
 from sqlalchemy import func, text
-from models import Service, Ticket, db
+from sqlalchemy.dialects.postgresql import insert
+from models import Service, Ticket, User, db
+
+
+def get_or_create_user(name):
+    """Reuse the existing user for a normalized name, including concurrent inserts."""
+    name_key = func.lower(User.name)
+    lookup = db.select(User).where(name_key == func.lower(name))
+    user = db.session.scalar(lookup)
+    if user is not None:
+        return user
+
+    create_user = (
+        insert(User)
+        .values(name=name)
+        .on_conflict_do_nothing(index_elements=[name_key])
+        .returning(User)
+    )
+    user = db.session.scalar(create_user)
+    if user is not None:
+        return user
+
+    return db.session.execute(lookup).scalar_one()
 
 ## Staff queries
 STAFF_TICKET_LIST = text("""
@@ -30,8 +52,7 @@ STAFF_TICKET_LIST = text("""
                ),
                false
            ) AS waiting_long,
-           u.first_name AS requester_first_name,
-           u.last_name  AS requester_last_name,
+           u.name       AS requester_name,
            s.name       AS service_name
     FROM tickets AS t
     JOIN users AS u
