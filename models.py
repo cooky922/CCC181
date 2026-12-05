@@ -63,7 +63,7 @@ class Ticket(db.Model):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(
-        ForeignKey("users.id", ondelete="RESTRICT")
+        ForeignKey("users.id", ondelete="RESTRICT"), index=True
     )
     service_id: Mapped[int] = mapped_column(
         ForeignKey("services.id", ondelete="RESTRICT")
@@ -140,6 +140,13 @@ class Ticket(db.Model):
             "finished_at IS NULL OR finished_at >= created_at",
             name="ck_tickets_finished_at_after_created",
         ),
+        Index(
+            "ix_tickets_waiting",
+            "service_id",
+            "created_at",
+            postgresql_where=text("status = 'waiting'"),
+        ),
+        Index("ix_tickets_created_at", "created_at"),
         Index(
             "uq_tickets_one_printing",
             "service_id",

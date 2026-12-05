@@ -13,6 +13,7 @@ from flask import Flask, abort, flash, jsonify, redirect, render_template, reque
 from flask_migrate import Migrate
 from pypdf import PdfReader
 from sqlalchemy import func
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DataError, IntegrityError
 from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.utils import secure_filename
@@ -722,11 +723,13 @@ def page_not_found(error):
 @app.cli.command("seed")
 def seed():
     """Add the starting services if they are not there yet."""
-    starting = [("Printing")]
-    for name in starting:
-        exists = db.session.scalar(db.select(Service).filter_by(name=name))
-        if exists is None:
-            db.session.add(Service(name=name))
+    starting_services = [
+        {"name": "Printing"},
+        {"name": "Rush Printing"},
+        {"name": "Deferred Printing"},
+    ]
+    statement = insert(Service).values(starting_services)
+    db.session.execute(statement.on_conflict_do_nothing(index_elements=[Service.name]))
     db.session.commit()
     print("Services are ready.")
 
