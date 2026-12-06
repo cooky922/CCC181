@@ -25,14 +25,14 @@
 | --- | --- | --- | --- | --- |
 | `GET /api/v1/services` | List active services in name order with `id`, `name`, and `active` | 200 | | FR-01 |
 | `GET /api/v1/tickets?status=waiting&service_id=1&limit=20&offset=0` | List tickets with the requester's full `name` and queue position. Defaults to `waiting`, `limit=20`, and `offset=0`. `service_id` is optional and the maximum limit is 100. | 200 | 400 | FR-06, FR-08, FR-27 |
-| `POST /api/v1/tickets` | Join the queue with the requester's full `name` and return the created ticket | 201 | 400, 422 | FR-01, FR-02 |
+| `POST /api/v1/tickets` | Submit the requester's full `name`, print settings, `file_name`, and a Base64 PDF as `file_base64` in JSON. The server detects page count and allows up to 16 MB decoded. Returns the waiting ticket with a `Location` header. | 201 | 400, 413, 422 | FR-01, FR-02, FR-15, FR-26, FR-27 |
 | `GET /api/v1/tickets/{id}` | One ticket with the requester's full `name`, queue position when waiting, and printing estimate when available | 200 | 404 | FR-03, FR-04, FR-27 |
-| `PATCH /api/v1/tickets/{id}` | Change status (start printing, ready, done, cancel) | 200 | 404, 409, 422 | FR-05, FR-09, FR-10 |
-| `DELETE /api/v1/tickets/{id}` | Permanently remove a request | 204 | 404 | FR-13 |
-| `POST /api/v1/services/{id}/call-next` | Start the oldest waiting request for an available service in one transaction. Return 409 for a busy service, an empty queue, or a locked queue head. | 200 | 404, 409 | FR-07, FR-17 |
+| `PATCH /api/v1/tickets/{id}` | Change status (start printing, ready, done, cancel). After marking a ticket done or cancelled, remove its PDF. | 200 | 404, 409, 422 | FR-05, FR-09, FR-10, FR-12 |
+| `DELETE /api/v1/tickets/{id}` | Permanently remove a request and its associated PDF. | 204 | 404 | FR-13 |
+| `POST /api/v1/services/{id}/print-next` | Print next starts the oldest waiting request in one transaction. Return 409 for an inactive or busy service, an empty queue, or a locked queue head. | 200 | 404, 409 | FR-07, FR-17 |
 | `GET /api/v1/services/all` | List every service, including inactive ones, with a ticket count (staff view) | 200 | | FR-14 |
-| `POST /api/v1/services` | Add a service | 201 | 400, 409, 422 | FR-14 |
-| `PATCH /api/v1/services/{id}` | Rename a service or turn it on or off | 200 | 404, 409, 422 | FR-14 |
+| `POST /api/v1/services` | Add a service by `name` with optional Boolean `active` (defaults to true). | 201 | 400, 409, 422 | FR-14 |
+| `PATCH /api/v1/services/{id}` | Update `name`, `active`, or both without changing existing tickets. | 200 | 404, 409, 422 | FR-14 |
 | `DELETE /api/v1/services/{id}` | Delete a service that has no tickets | 204 | 404, 409 | FR-14 |
 | `GET /api/v1/reports/daily-requests` | Daily counts and numeric completion rates for up to seven dates with requests, overall totals for those dates, and today's counts and average wait in seconds by service | 200 | | FR-22 |
 | `GET /api/v1/reports/paper-usage` | Totals and breakdown for ready or done requests on up to seven recent matching completion dates. Optional filters are `service_id`, `paper_type`, `paper_size` and `color_mode`. | 200 | 400 | FR-23 |

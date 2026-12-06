@@ -23,23 +23,28 @@ from api import api, http_error, is_api_path
 from models import Service, Ticket, db
 from queries import (
     change_ticket_status,
+    create_service,
+    create_ticket,
+    delete_service,
+    delete_ticket as remove_ticket,
     get_average_times,
     get_daily_requests_report,
-    get_or_create_user,
     get_paper_usage_report,
     get_queue_position,
+    get_service,
     get_services,
     get_ticket_counts_by_status,
-    get_ticket_for_update,
     get_ticket_list,
     get_waiting_heads,
     print_next,
+    update_service,
 )
 from utils import (
     CHIP_STYLE,
     COLOR_MODES,
     DOUBLE_SIDED_PAPER_TYPES,
     MAX_ID,
+    MAX_PDF_BYTES,
     PAPER_SIZES,
     PAPER_TYPES,
     PAPER_USAGE_CHOICES,
@@ -53,7 +58,6 @@ from utils import (
     clean_name,
     clock,
     count_saved_pdf_pages,
-    delete_pdf,
     describe_ticket,
     estimate_ticket_printing,
     inspect_pdf_upload,
@@ -62,8 +66,9 @@ from utils import (
     report_duration,
     save_pdf,
     saved_pdf,
+    validate_print_settings,
+    validate_service_name,
 )
-
 
 # Application configuration
 load_dotenv()
@@ -71,7 +76,7 @@ os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 app = Flask(__name__)
 app.secret_key = "dev-only-change-me"  # Week 11 moves this into an environment variable
-app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # Max of 16 MB per upload
+app.config["MAX_CONTENT_LENGTH"] = MAX_PDF_BYTES
 app.config["SQLALCHEMY_DATABASE_URI"] = os.environ["DATABASE_URL"]
 app.config["SQLALCHEMY_ECHO"] = os.environ.get("SQLALCHEMY_ECHO") == "1"
 
@@ -148,11 +153,8 @@ def start_printing(service_id=None, ticket_id=None):
         flash("That request is no longer waiting. Check the queue and try again.", "warning")
         return
 
-    try:
-        outcome, number = print_next(service_id=service_id, expected_ticket_id=ticket_id)
-    except IntegrityError as error:
-        if getattr(getattr(error.orig, "diag", None), "constraint_name", None) != "uq_tickets_one_printing":
-            raise
+    outcome, number = print_next(service_id=service_id, expected_ticket_id=ticket_id)
+    if outcome == "busy" and number is None:
         flash("Another request for this service is already printing.", "warning")
         return
 
@@ -161,6 +163,8 @@ def start_printing(service_id=None, ticket_id=None):
         "busy": (f"Ticket #{number} is still printing. Mark it as ready first.", "warning"),
         "empty": ("No one is waiting for that service.", "info"),
         "unavailable": ("That service is unavailable.", "warning"),
+        "missing_service": ("That service is unavailable.", "warning"),
+        "missing_ticket": (f"Ticket #{number} is no longer waiting for this service. Check the queue.", "warning"),
         "stale": (f"Ticket #{number} is no longer waiting for this service. Check the queue.", "warning"),
         "not_first": (f"First come, first served. Ticket #{number} goes first.", "warning"),
         "retry": (f"Ticket #{number} is being updated. Check the queue and try again.", "warning"),
@@ -182,7 +186,7 @@ def join():
     name = clean_name(form.get("name"))
     services = get_services(active_only=True)
     service_id = form.get("service_id", type=int)
-    service = db.session.get(Service, service_id) if service_id and 0 < service_id <= MAX_ID else None
+    service = get_service(service_id) if service_id and 0 < service_id <= MAX_ID else None
     color_mode = form.get("color_mode", "")
     copies = form.get("copies", type=int)
     paper_type = form.get("paper_type", "")
@@ -190,11 +194,7 @@ def join():
     page_range = form.get("page_range", "").strip()
     side_mode = form.get("side_mode", "single")
     notes = form.get("notes", "").strip()
-    errors = {}
-    if not name:
-        errors["name"] = "Enter your full name."
-    elif len(name) > 150:
-        errors["name"] = "Keep your full name to 150 characters or fewer."
+    errors = validate_print_settings(name, color_mode, copies, paper_type, paper_size, side_mode, notes)
     if not services:
         errors["service_id"] = "No service is active right now. Please try again later."
     elif service is None:
@@ -210,24 +210,6 @@ def join():
         errors["page_range"] = str(exception)
         normalized_page_range = None
 
-    if color_mode not in COLOR_MODES:
-        errors["color_mode"] = "Choose Grayscale or Colored."
-    if copies is None or not 1 <= copies <= 100:
-        errors["copies"] = "Enter a number of copies from 1 to 100."
-    if paper_type not in PAPER_TYPES:
-        errors["paper_type"] = "Choose a paper type."
-    if paper_size not in PAPER_SIZES:
-        errors["paper_size"] = "Choose a paper size."
-    if side_mode not in {value for value, _label in SIDE_MODES}:
-        errors["side_mode"] = "Choose single-sided or double-sided printing."
-    elif side_mode == "double" and paper_type not in DOUBLE_SIDED_PAPER_TYPES:
-        errors["side_mode"] = (
-            f"{paper_type or 'This paper type'} does not support double-sided printing. "
-            "Choose single-sided printing instead."
-        )
-    if len(notes) > 300:
-        errors["notes"] = "Keep additional instructions under 300 characters."
-
     if errors:
         if services:
             flash("Please fix the highlighted fields.", "danger")
@@ -236,29 +218,29 @@ def join():
         return render_template("join.html", **form_context(form, errors, pending, services=services)), 400
 
     try:
-        ticket = Ticket(
-            user=get_or_create_user(name),
-            service=service,
-            file_name=pending["label"],
-            stored_name=pending["file"],
-            color_mode=color_mode,
-            copies=copies,
-            page_count=page_count,
-            paper_type=paper_type,
-            paper_size=paper_size,
-            page_range=normalized_page_range,
-            side_mode=side_mode,
-            notes=notes or None,
-        )
-        db.session.add(ticket)
-        db.session.commit()
+        ticket_id = create_ticket(name, service_id, {
+            "file_name": pending["label"],
+            "stored_name": pending["file"],
+            "color_mode": color_mode,
+            "copies": copies,
+            "page_count": page_count,
+            "paper_type": paper_type,
+            "paper_size": paper_size,
+            "page_range": normalized_page_range,
+            "side_mode": side_mode,
+            "notes": notes or None,
+        })
     except IntegrityError:
-        db.session.rollback()
         flash("Something went wrong saving your request. Please try again.", "danger")
         return render_template("join.html", **form_context(form, {}, pending)), 409
 
-    flash(f"Request submitted. Your ticket is #{ticket.id}.", "success")
-    return redirect(url_for("ticket", ticket_id=ticket.id))
+    if ticket_id is None:
+        errors["service_id"] = "That service is not available anymore. Choose another one."
+        flash("Please fix the highlighted fields.", "danger")
+        return render_template("join.html", **form_context(form, errors, pending)), 400
+
+    flash(f"Request submitted. Your ticket is #{ticket_id}.", "success")
+    return redirect(url_for("ticket", ticket_id=ticket_id))
 
 @app.get("/services.json")
 def services_json():
@@ -398,8 +380,8 @@ def staff_reports():
         average_times=get_average_times(),
     )
 
-@app.post("/staff/call-next")
-def staff_call_next():
+@app.post("/staff/print-next")
+def staff_print_next():
     service_id = request.form.get("service_id", type=int)
     if service_id is None:
         flash("Choose a service to print next.", "warning")
@@ -449,18 +431,12 @@ def staff_action(ticket_id, action):
 
 @app.post("/staff/tickets/<int:ticket_id>/delete")
 def delete_ticket(ticket_id):
-    """Hard delete: the PDF goes first, then the ticket row. The user row stays."""
-    t = get_ticket_for_update(ticket_id)
-    if t is None:
+    result = remove_ticket(ticket_id, expected_status=request.form.get("expected_status"))
+    if result == "missing":
         abort(404)
-    expected_status = request.form.get("expected_status")
-    if expected_status is not None and t.status != expected_status:
-        db.session.rollback()
+    if result == "stale":
         flash("This request's status changed. Check its details before deleting it.", "warning")
         return back_to_dashboard()
-    delete_pdf(t)
-    db.session.delete(t)
-    db.session.commit()
     flash(f"Ticket #{ticket_id} was deleted.", "warning")
     return back_to_dashboard()
 
@@ -481,45 +457,46 @@ def services_list():
 
 @app.post("/staff/services")
 def service_create():
-    name = clean_name(request.form.get("name"))
-    if not name or len(name) > 100:
-        flash("Enter a service name (up to 100 characters).", "danger")
-        return redirect(url_for("services_list"))
-    db.session.add(Service(name=name))
     try:
-        db.session.commit()
-        flash(f"Service \"{name}\" added.", "success")
-    except IntegrityError:
-        db.session.rollback()
+        name = validate_service_name(request.form.get("name"))
+    except ValueError as error:
+        flash(str(error), "danger")
+        return redirect(url_for("services_list"))
+    result, _ = create_service(name)
+    if result == "duplicate":
         flash(f"A service named \"{name}\" already exists.", "danger")
+    else:
+        flash(f"Service \"{name}\" added.", "success")
     return redirect(url_for("services_list"))
 
 @app.post("/staff/services/<int:service_id>/edit")
 def service_edit(service_id):
-    s = db.get_or_404(Service, service_id)
-    name = clean_name(request.form.get("name"))
-    if not name or len(name) > 100:
-        flash("Enter a service name (up to 100 characters).", "danger")
-        return redirect(url_for("services_list"))
-    s.name = name
-    s.active = request.form.get("active") == "on"  # an unticked box is not sent at all
     try:
-        db.session.commit()
-        flash(f"Service \"{name}\" updated.", "success")
-    except IntegrityError:
-        db.session.rollback()
+        name = validate_service_name(request.form.get("name"))
+    except ValueError as error:
+        db.get_or_404(Service, service_id)
+        flash(str(error), "danger")
+        return redirect(url_for("services_list"))
+    result, _ = update_service(service_id, {
+        "name": name,
+        "active": request.form.get("active") == "on",
+    })
+    if result == "missing":
+        abort(404)
+    if result == "duplicate":
         flash(f"A service named \"{name}\" already exists.", "danger")
+    else:
+        flash(f"Service \"{name}\" updated.", "success")
     return redirect(url_for("services_list"))
 
 @app.post("/staff/services/<int:service_id>/delete")
 def service_delete(service_id):
-    s = db.get_or_404(Service, service_id)
-    name = s.name
-    if s.tickets:
+    result, name = delete_service(service_id)
+    if result == "missing":
+        abort(404)
+    if result == "has_tickets":
         flash(f"\"{name}\" has tickets, so it cannot be deleted. Turn it off instead.", "danger")
         return redirect(url_for("services_list"))
-    db.session.delete(s)
-    db.session.commit()
     flash(f"Service \"{name}\" deleted.", "warning")
     return redirect(url_for("services_list"))
 

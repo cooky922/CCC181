@@ -2,6 +2,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import StrEnum
+import logging
 import os
 import re
 import uuid
@@ -14,6 +15,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
 SAVED_PDF = re.compile(r"^[0-9a-f]{32}\.pdf$")
 MAX_ID = 2147483647  # PostgreSQL's largest signed integer
+MAX_PDF_BYTES = 16 * 1024 * 1024
 PAGE_RANGE_MAX_LENGTH = 150
 PAGE_RANGE_PATTERN = re.compile(
     r"^[1-9][0-9]*(?:\s*-\s*[1-9][0-9]*)?(?:\s*,\s*[1-9][0-9]*(?:\s*-\s*[1-9][0-9]*)?)*$"
@@ -34,6 +36,7 @@ SIDE_MODES = [
     ("single", "Single-sided"),
     ("double", "Double-sided (back-to-back)"),
 ]
+SIDE_MODE_VALUES = frozenset(value for value, _ in SIDE_MODES)
 
 # Ticket display and staff filters
 class TicketStatus(StrEnum):
@@ -101,6 +104,54 @@ def clean_name(name: str | None) -> str:
     """Trim and collapse Unicode whitespace while preserving capitalization."""
     return " ".join(name.split()) if name else ""
 
+def valid_text(value):
+    """Check that text can be stored in a PostgreSQL UTF-8 column."""
+    if not isinstance(value, str) or "\0" in value:
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+def validate_service_name(value):
+    """Normalize a service name and enforce its database length limit."""
+    name = clean_name(value) if valid_text(value) else ""
+    if not name or len(name) > 100:
+        raise ValueError("Enter a service name (up to 100 characters).")
+    return name
+
+def validate_print_settings(name, color_mode, copies, paper_type, paper_size, side_mode, notes):
+    """Collect validation errors shared by the Join form and ticket API."""
+    errors = {}
+    if not name or not valid_text(name):
+        errors["name"] = "Enter your full name."
+    elif len(name) > 150:
+        errors["name"] = "Keep your full name to 150 characters or fewer."
+    if color_mode not in COLOR_MODES:
+        errors["color_mode"] = "Choose Grayscale or Colored."
+    if type(copies) is not int or not 1 <= copies <= 100:
+        errors["copies"] = "Enter a number of copies from 1 to 100."
+    if paper_type not in PAPER_TYPES:
+        errors["paper_type"] = "Choose a paper type."
+    if paper_size not in PAPER_SIZES:
+        errors["paper_size"] = "Choose a paper size."
+    if not isinstance(side_mode, str) or side_mode not in SIDE_MODE_VALUES:
+        errors["side_mode"] = "Choose single-sided or double-sided printing."
+    elif side_mode == "double" and (
+        not isinstance(paper_type, str) or paper_type not in DOUBLE_SIDED_PAPER_TYPES
+    ):
+        paper = paper_type if isinstance(paper_type, str) and paper_type else "This paper type"
+        errors["side_mode"] = (
+            f"{paper} does not support double-sided printing. "
+            "Choose single-sided printing instead."
+        )
+    if not valid_text(notes):
+        errors["notes"] = "Enter additional instructions as text."
+    elif len(notes) > 300:
+        errors["notes"] = "Keep additional instructions under 300 characters."
+    return errors
+
 # Time and date formatting
 def clock():
     """Format the current server time for a ticket refresh label."""
@@ -118,17 +169,21 @@ def report_duration(value):
     return f"{minutes} min {seconds:02d} sec" if minutes else f"{seconds} sec"
 
 # PDF validation and storage
-def inspect_pdf_upload(upload, *, joining=False):
-    """Return the sanitized filename and page count of a validated upload."""
-    if not upload.filename.lower().endswith(".pdf"):
+def validate_pdf_filename(filename, *, joining=False):
+    """Validate the extension and return the sanitized PDF label."""
+    if not isinstance(filename, str) or not filename.lower().endswith(".pdf"):
         message = "Only PDF files are accepted."
         if joining:
             message += " Save or export your file as a PDF first."
         raise ValueError(message)
-    label = secure_filename(upload.filename) or "document.pdf"
+    label = secure_filename(filename) or "document.pdf"
     if joining and len(label) > 255:
         raise ValueError("That file name is too long. Rename it to under 255 characters.")
-    return label, read_pdf_page_count(upload.stream)
+    return label
+
+def inspect_pdf_upload(upload, *, joining=False):
+    """Return the sanitized filename and page count of a validated upload."""
+    return validate_pdf_filename(upload.filename, joining=joining), read_pdf_page_count(upload.stream)
 
 def read_pdf_page_count(stream):
     """Check the PDF header, count readable pages, and rewind the stream."""
@@ -176,16 +231,23 @@ def save_pdf(upload, *, replaces=None):
     """Save a validated upload and replace its previous pending PDF, if any."""
     upload.stream.seek(0)
     stored_name = f"{uuid.uuid4().hex}.pdf"
-    upload.save(os.path.join(UPLOAD_DIR, stored_name))
-    if replaces:
-        _remove_saved_pdf(replaces)
+    try:
+        upload.save(os.path.join(UPLOAD_DIR, stored_name))
+        if replaces:
+            _remove_saved_pdf(replaces)
+    except Exception:
+        remove_pdf(stored_name)
+        raise
     return stored_name
 
-def delete_pdf(ticket):
-    """Delete the ticket's PDF from the server and forget its name (FR-12)."""
-    if ticket.stored_name:
-        _remove_saved_pdf(ticket.stored_name)
-        ticket.stored_name = None
+def remove_pdf(stored_name):
+    """Remove a stored PDF and log unexpected cleanup failures."""
+    if not stored_name:
+        return
+    try:
+        _remove_saved_pdf(stored_name)
+    except OSError:
+        logging.getLogger(__name__).exception("Could not remove stored PDF %s", stored_name)
 
 # Page selection, print estimates, and paper usage
 def _parse_page_range(value, page_count):
@@ -227,7 +289,10 @@ def normalize_page_range(value, page_count):
     ranges = _parse_page_range(value, page_count)
     if not ranges or _count_selected_pages(ranges) == page_count:
         return None
-    return ", ".join(str(start) if start == end else f"{start}-{end}" for start, end in ranges)
+    normalized = ", ".join(str(start) if start == end else f"{start}-{end}" for start, end in ranges)
+    if len(normalized) > PAGE_RANGE_MAX_LENGTH:
+        raise ValueError("Page range is too long.")
+    return normalized
 
 @dataclass(frozen=True)
 class PrintEstimate:

@@ -3,8 +3,9 @@ from typing import NamedTuple
 
 from sqlalchemy import bindparam, func, text
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 from models import Service, Ticket, User, db
-from utils import TicketStatus, delete_pdf, summarize_daily_requests, summarize_paper_usage
+from utils import TicketStatus, remove_pdf, save_pdf, summarize_daily_requests, summarize_paper_usage
 
 SERVICES = text("""
     SELECT id, name, active
@@ -29,6 +30,72 @@ def get_services_with_ticket_counts():
     """List all services with their ticket counts, including empty services."""
     return db.session.execute(SERVICES_WITH_TICKET_COUNTS).mappings().all()
 
+def get_service(service_id, *, for_update=False):
+    """Read a service and optionally take its write lock and refresh its state."""
+    return db.session.get(
+        Service, service_id, with_for_update=for_update, populate_existing=for_update,
+    )
+
+def _constraint_name(error):
+    """Return the PostgreSQL constraint that raised an integrity error."""
+    return getattr(getattr(error.orig, "diag", None), "constraint_name", None)
+
+def _commit_service(service):
+    """Save a service and report a duplicate name as a conflict."""
+    try:
+        db.session.commit()
+    except IntegrityError as error:
+        db.session.rollback()
+        if _constraint_name(error) == "services_name_key":
+            return "duplicate", None
+        raise
+    except Exception:
+        db.session.rollback()
+        raise
+    return "saved", service
+
+def create_service(name, active=True):
+    """Insert a service using its validated name and availability."""
+    service = Service(name=name, active=active)
+    db.session.add(service)
+    return _commit_service(service)
+
+def update_service(service_id, changes):
+    """Update only the supplied service fields under the service lock."""
+    service = get_service(service_id, for_update=True)
+    if service is None:
+        db.session.rollback()
+        return "missing", None
+    for field, value in changes.items():
+        setattr(service, field, value)
+    return _commit_service(service)
+
+def delete_service(service_id):
+    """Delete an empty service while preventing concurrent ticket creation."""
+    try:
+        service = get_service(service_id, for_update=True)
+        if service is None:
+            db.session.rollback()
+            return "missing", None
+        name = service.name
+        has_tickets = db.session.scalar(
+            db.select(db.select(Ticket.id).filter_by(service_id=service_id).exists())
+        )
+        if has_tickets:
+            db.session.rollback()
+            return "has_tickets", name
+        db.session.delete(service)
+        db.session.commit()
+    except IntegrityError as error:
+        db.session.rollback()
+        if _constraint_name(error) == "tickets_service_id_fkey":
+            return "has_tickets", name
+        raise
+    except Exception:
+        db.session.rollback()
+        raise
+    return "deleted", name
+
 def get_or_create_user(name):
     """Reuse the existing user for a normalized name, including concurrent inserts."""
     name_key = func.lower(User.name)
@@ -48,6 +115,28 @@ def get_or_create_user(name):
         return user
 
     return db.session.execute(lookup).scalar_one()
+
+def create_ticket(name, service_id, settings, *, upload=None):
+    """Create the requester and waiting ticket while holding the service lock."""
+    new_pdf = None
+    try:
+        service = get_service(service_id, for_update=True)
+        if service is None or not service.active:
+            db.session.rollback()
+            return None
+        if upload is not None:
+            new_pdf = save_pdf(upload)
+            settings = {**settings, "stored_name": new_pdf}
+        ticket = Ticket(user=get_or_create_user(name), service=service, **settings)
+        db.session.add(ticket)
+        db.session.flush()
+        ticket_id = ticket.id
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        remove_pdf(new_pdf)
+        raise
+    return ticket_id
 
 TICKET_COLUMNS = """
            t.id,
@@ -127,7 +216,7 @@ STAFF_TICKET_LIST = text("""
     ORDER BY t.created_at, t.id
 """)
 
-def list_paginated_tickets(status, service_id, limit, offset):
+def get_paginated_tickets(status, service_id, limit, offset):
     """Return matching tickets and the total before pagination."""
     filters = {"status": status, "service_id": service_id}
     total = db.session.scalar(TICKET_LIST_COUNT, filters)
@@ -203,20 +292,43 @@ STATUS_PREDECESSORS = {
 
 def change_ticket_status(ticket_id, target):
     """Apply a ready, done, or cancel transition under a ticket lock."""
-    required_status = STATUS_PREDECESSORS[target]
-    ticket = get_ticket_for_update(ticket_id)
-    if ticket is None or ticket.status != required_status:
-        db.session.rollback()
-        return "missing" if ticket is None else "invalid"
+    stored_name = None
+    try:
+        required_status = STATUS_PREDECESSORS[target]
+        ticket = get_ticket_for_update(ticket_id)
+        if ticket is None or ticket.status != required_status:
+            db.session.rollback()
+            return "missing" if ticket is None else "invalid"
 
-    ticket.status = target.value
-    if target is TicketStatus.READY:
-        ticket.ready_at = func.statement_timestamp()
-    else:
-        ticket.finished_at = func.statement_timestamp()
-        delete_pdf(ticket)
-    db.session.commit()
+        ticket.status = target.value
+        if target is TicketStatus.READY:
+            ticket.ready_at = func.statement_timestamp()
+        else:
+            ticket.finished_at = func.statement_timestamp()
+            stored_name = ticket.stored_name
+            ticket.stored_name = None
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+    remove_pdf(stored_name)
     return "updated"
+
+def delete_ticket(ticket_id, *, expected_status=None):
+    """Hard-delete a locked ticket and clean up its PDF after commit."""
+    try:
+        ticket = get_ticket_for_update(ticket_id)
+        if ticket is None or (expected_status is not None and ticket.status != expected_status):
+            db.session.rollback()
+            return "missing" if ticket is None else "stale"
+        stored_name = ticket.stored_name
+        db.session.delete(ticket)
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+    remove_pdf(stored_name)
+    return "deleted"
 
 def print_next(service_id=None, expected_ticket_id=None):
     """Start the oldest waiting request, checking the displayed ticket when supplied."""
@@ -228,12 +340,14 @@ def print_next(service_id=None, expected_ticket_id=None):
                 db.select(Ticket.service_id).where(Ticket.id == expected_ticket_id)
             )
             if service_id is None:
-                return "stale", expected_ticket_id
+                return "missing_ticket", expected_ticket_id
 
         # 2. Lock the service and check that its printing slot is free.
         active = session.scalar(
             db.select(Service.active).where(Service.id == service_id).with_for_update()
         )
+        if active is None:
+            return "missing_service", None
         if not active:
             return "unavailable", None
 
@@ -264,9 +378,13 @@ def print_next(service_id=None, expected_ticket_id=None):
 
         # 5. Start the ticket and commit while both locks are held.
         ticket.status = TicketStatus.PRINTING.value
-        ticket.printing_at = func.now()
+        ticket.printing_at = func.statement_timestamp()
         session.commit()
         return "started", head_id
+    except IntegrityError as error:
+        if _constraint_name(error) == "uq_tickets_one_printing":
+            return "busy", None
+        raise
     finally:
         # Release locks on every outcome that exits before commit.
         if session.in_transaction():

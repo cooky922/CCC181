@@ -218,7 +218,7 @@
       {% if current %}
       {{ action(url_for('staff_action', ticket_id=current.id, action='ready'), 'Mark as ready for pickup', 'btn-primary', 'Mark ticket ' ~ current.id ~ ' as ready for pickup', view) }}
       {% elif service.active %}
-      <form method="post" action="{{ url_for('staff_call_next') }}">
+      <form method="post" action="{{ url_for('staff_print_next') }}">
         <input type="hidden" name="view" value="{{ view }}">
         <input type="hidden" name="service_id" value="{{ service.id }}">
         {% if selected is not none %}<input type="hidden" name="selected_service_id" value="{{ selected }}">{% endif %}
