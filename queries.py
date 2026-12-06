@@ -1,8 +1,33 @@
-"""SQL queries for the queue, written with text() and named parameters."""
-from sqlalchemy import func, text
+"""Database queries and transactions for the printing queue."""
+from typing import NamedTuple
+
+from sqlalchemy import bindparam, func, text
 from sqlalchemy.dialects.postgresql import insert
 from models import Service, Ticket, User, db
+from utils import TicketStatus, delete_pdf, summarize_daily_requests, summarize_paper_usage
 
+SERVICES = text("""
+    SELECT id, name, active
+    FROM services
+    WHERE NOT :active_only OR active
+    ORDER BY name, id
+""")
+
+SERVICES_WITH_TICKET_COUNTS = text("""
+    SELECT s.id, s.name, s.active, COUNT(t.id) AS ticket_count
+    FROM services AS s
+    LEFT JOIN tickets AS t ON t.service_id = s.id
+    GROUP BY s.id
+    ORDER BY s.name, s.id
+""")
+
+def get_services(*, active_only=False):
+    """List services in name order, optionally showing only active services."""
+    return db.session.execute(SERVICES, {"active_only": active_only}).mappings().all()
+
+def get_services_with_ticket_counts():
+    """List all services with their ticket counts, including empty services."""
+    return db.session.execute(SERVICES_WITH_TICKET_COUNTS).mappings().all()
 
 def get_or_create_user(name):
     """Reuse the existing user for a normalized name, including concurrent inserts."""
@@ -24,7 +49,45 @@ def get_or_create_user(name):
 
     return db.session.execute(lookup).scalar_one()
 
-## Staff queries
+TICKET_COLUMNS = """
+           t.id,
+           t.user_id,
+           t.service_id,
+           t.file_name,
+           t.stored_name,
+           t.color_mode,
+           t.copies,
+           t.page_count,
+           t.page_range,
+           t.paper_type,
+           t.paper_size,
+           t.side_mode,
+           t.notes,
+           t.status,
+           t.created_at,
+           t.printing_at,
+           t.ready_at,
+           t.finished_at,
+           u.name AS requester_name,
+           s.name AS service_name
+"""
+TICKET_JOINS = """
+    FROM tickets AS t
+    JOIN users AS u ON u.id = t.user_id
+    JOIN services AS s ON s.id = t.service_id
+"""
+TICKET_FILTERS = """
+    WHERE (CAST(:status AS VARCHAR(20)) IS NULL OR t.status = :status)
+      AND (CAST(:service_id AS INTEGER) IS NULL OR t.service_id = :service_id)
+"""
+TICKET_ORDER = " ORDER BY t.created_at, t.id"
+
+TICKET_DETAIL = text("SELECT " + TICKET_COLUMNS + TICKET_JOINS + " WHERE t.id = :ticket_id")
+TICKET_LIST_COUNT = text("SELECT COUNT(*) FROM tickets AS t " + TICKET_FILTERS)
+PAGINATED_TICKETS = text(
+    "SELECT " + TICKET_COLUMNS + TICKET_JOINS + TICKET_FILTERS + TICKET_ORDER
+    + " LIMIT :limit OFFSET :offset"
+)
 STAFF_TICKET_LIST = text("""
     SELECT t.id,
            t.user_id,
@@ -64,7 +127,21 @@ STAFF_TICKET_LIST = text("""
     ORDER BY t.created_at, t.id
 """)
 
+def list_paginated_tickets(status, service_id, limit, offset):
+    """Return matching tickets and the total before pagination."""
+    filters = {"status": status, "service_id": service_id}
+    total = db.session.scalar(TICKET_LIST_COUNT, filters)
+    if offset >= total:
+        return [], total
+    rows = db.session.execute(PAGINATED_TICKETS, {**filters, "limit": limit, "offset": offset})
+    return rows.mappings().all(), total
+
+def get_ticket_detail(ticket_id):
+    """Read a ticket with its requester and service names."""
+    return db.session.execute(TICKET_DETAIL, {"ticket_id": ticket_id}).mappings().one_or_none()
+
 def get_ticket_list(status=None, service_id=None):
+    """List staff tickets with requester names and the long-wait flag."""
     result = db.session.execute(
         STAFF_TICKET_LIST,
         {
@@ -90,6 +167,7 @@ STAFF_TICKET_COUNTS = text("""
 """)
 
 def get_ticket_counts_by_status(service_id=None):
+    """Count all tickets and each status for the selected service."""
     result = db.session.execute(
         STAFF_TICKET_COUNTS,
         {
@@ -106,21 +184,45 @@ WAITING_HEADS = text("""
     ORDER BY service_id, created_at, id
 """)
 
-
 def get_waiting_heads(service_id=None):
+    """Find the oldest waiting ticket ID for each selected service."""
     return dict(db.session.execute(WAITING_HEADS, {"service_id": service_id}).all())
 
-
 def get_ticket_for_update(ticket_id):
+    """Lock a ticket and reload its current state before changing it."""
     return db.session.scalar(
         db.select(Ticket).where(Ticket.id == ticket_id).with_for_update()
+        .execution_options(populate_existing=True)
     )
 
+STATUS_PREDECESSORS = {
+    TicketStatus.READY: TicketStatus.PRINTING,
+    TicketStatus.DONE: TicketStatus.READY,
+    TicketStatus.CANCELLED: TicketStatus.WAITING,
+}
+
+def change_ticket_status(ticket_id, target):
+    """Apply a ready, done, or cancel transition under a ticket lock."""
+    required_status = STATUS_PREDECESSORS[target]
+    ticket = get_ticket_for_update(ticket_id)
+    if ticket is None or ticket.status != required_status:
+        db.session.rollback()
+        return "missing" if ticket is None else "invalid"
+
+    ticket.status = target.value
+    if target is TicketStatus.READY:
+        ticket.ready_at = func.statement_timestamp()
+    else:
+        ticket.finished_at = func.statement_timestamp()
+        delete_pdf(ticket)
+    db.session.commit()
+    return "updated"
 
 def print_next(service_id=None, expected_ticket_id=None):
     """Start the oldest waiting request, checking the displayed ticket when supplied."""
     session = db.session()
     try:
+        # 1. Find the service when staff selected a ticket directly.
         if service_id is None:
             service_id = session.scalar(
                 db.select(Ticket.service_id).where(Ticket.id == expected_ticket_id)
@@ -128,7 +230,7 @@ def print_next(service_id=None, expected_ticket_id=None):
             if service_id is None:
                 return "stale", expected_ticket_id
 
-        # Serialize starts for a service by locking its row before any ticket.
+        # 2. Lock the service and check that its printing slot is free.
         active = session.scalar(
             db.select(Service.active).where(Service.id == service_id).with_for_update()
         )
@@ -136,38 +238,37 @@ def print_next(service_id=None, expected_ticket_id=None):
             return "unavailable", None
 
         printing_id = session.scalar(
-            db.select(Ticket.id).filter_by(service_id=service_id, status="printing")
+            db.select(Ticket.id).filter_by(service_id=service_id, status=TicketStatus.PRINTING.value)
         )
         if printing_id is not None:
             return "busy", printing_id
 
-        waiting = (
-            db.select(Ticket)
-            .filter_by(service_id=service_id, status="waiting")
-            .order_by(Ticket.created_at, Ticket.id)
-            .limit(1)
+        # 3. Find the head in arrival order and check the ticket staff last saw.
+        waiting = db.select(Ticket.id).filter_by(
+            service_id=service_id, status=TicketStatus.WAITING.value
         )
-        head_id = session.scalar(waiting.with_only_columns(Ticket.id))
+        head_id = session.scalar(waiting.order_by(Ticket.created_at, Ticket.id).limit(1))
         if expected_ticket_id is not None and expected_ticket_id != head_id:
-            still_waiting = session.scalar(
-                db.select(Ticket.id).filter_by(
-                    id=expected_ticket_id, service_id=service_id, status="waiting"
-                )
-            )
+            still_waiting = session.scalar(waiting.where(Ticket.id == expected_ticket_id))
             return ("not_first", head_id) if still_waiting is not None else ("stale", expected_ticket_id)
         if head_id is None:
             return "empty", None
 
-        # Limit SKIP LOCKED to the queue head so a locked ticket cannot be overtaken.
-        ticket = session.scalar(waiting.where(Ticket.id == head_id).with_for_update(skip_locked=True))
+        # 4. Try to lock only the head so a locked ticket cannot be overtaken.
+        ticket = session.scalar(
+            waiting.with_only_columns(Ticket).where(Ticket.id == head_id)
+            .with_for_update(skip_locked=True).execution_options(populate_existing=True)
+        )
         if ticket is None:
             return "retry", head_id
 
-        ticket.status = "printing"
+        # 5. Start the ticket and commit while both locks are held.
+        ticket.status = TicketStatus.PRINTING.value
         ticket.printing_at = func.now()
         session.commit()
         return "started", head_id
     finally:
+        # Release locks on every outcome that exits before commit.
         if session.in_transaction():
             session.rollback()
 
@@ -185,23 +286,21 @@ POSITION = text("""
         FROM tickets
         WHERE status = 'waiting'
     )
-    SELECT position, in_line
+    SELECT id, position, in_line
     FROM line
-    WHERE id = :ticket_id
-""")
+    WHERE id IN :ticket_ids
+""").bindparams(bindparam("ticket_ids", expanding=True))
+
+def get_queue_positions(ticket_ids):
+    """Map waiting ticket IDs to their position and service queue size."""
+    if not ticket_ids:
+        return {}
+    rows = db.session.execute(POSITION, {"ticket_ids": ticket_ids})
+    return {row.id: (row.position, row.in_line) for row in rows}
 
 def get_queue_position(ticket_id):
-    """
-    Return (position, in_line) for a waiting ticket.
-    Return (None, None) if the ticket is no longer waiting.
-    """
-    row = db.session.execute(
-        POSITION,
-        {"ticket_id": ticket_id}
-    ).first()
-
-    return (row.position, row.in_line) if row else (None, None)
-
+    """Return the waiting ticket's position and queue size, if available."""
+    return get_queue_positions([ticket_id]).get(ticket_id, (None, None))
 
 # Staff reports use Philippine calendar dates for submission and print completion.
 DAILY_SUMMARY = text("""
@@ -221,11 +320,6 @@ DAILY_SUMMARY = text("""
     LIMIT 7
 """)
 
-
-def get_daily_request_summary():
-    return db.session.execute(DAILY_SUMMARY).mappings().all()
-
-
 SERVICES_TODAY = text("""
     SELECT s.name,
            COUNT(t.id) AS requests,
@@ -240,10 +334,16 @@ SERVICES_TODAY = text("""
     ORDER BY requests DESC, s.name
 """)
 
+class DailyRequestReport(NamedTuple):
+    days: list
+    overall: dict
+    services_today: list
 
-def get_daily_service_report():
-    return db.session.execute(SERVICES_TODAY).mappings().all()
-
+def get_daily_requests_report():
+    """Assemble recent daily counts and today's per-service activity."""
+    days = db.session.execute(DAILY_SUMMARY).mappings().all()
+    services_today = db.session.execute(SERVICES_TODAY).mappings().all()
+    return DailyRequestReport(days, summarize_daily_requests(days), services_today)
 
 PRINTED_REQUESTS = text("""
     WITH printed AS (
@@ -266,12 +366,12 @@ PRINTED_REQUESTS = text("""
         LIMIT 7
     )
     ORDER BY paper_type, paper_size, color_mode
-""").bindparams(service_id=None)
+""").bindparams(service_id=None, paper_size=None, paper_type=None, color_mode=None)
 
-
-def get_printed_requests(filters):
-    return db.session.execute(PRINTED_REQUESTS, filters).mappings().all()
-
+def get_paper_usage_report(filters=None):
+    """Summarize paper usage for the seven most recent matching completion dates."""
+    tickets = db.session.execute(PRINTED_REQUESTS, filters).mappings().all()
+    return summarize_paper_usage(tickets)
 
 AVERAGE_TIMES = text("""
     WITH completed AS (
@@ -295,6 +395,6 @@ AVERAGE_TIMES = text("""
     FROM completed
 """)
 
-
 def get_average_times():
+    """Return today's and overall average waiting and printing times."""
     return db.session.execute(AVERAGE_TIMES).mappings().one()

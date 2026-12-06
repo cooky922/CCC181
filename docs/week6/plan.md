@@ -23,10 +23,10 @@
 
 | Method and path | Purpose | Success | Errors | Requirement |
 | --- | --- | --- | --- | --- |
-| `GET /api/v1/services` | List active services | 200 | | FR-01 |
-| `GET /api/v1/tickets?status=waiting&service_id=1&limit=20&offset=0` | List tickets with the requester's full `name`, filtered and paged | 200 | 400 | FR-06, FR-08 |
+| `GET /api/v1/services` | List active services in name order with `id`, `name`, and `active` | 200 | | FR-01 |
+| `GET /api/v1/tickets?status=waiting&service_id=1&limit=20&offset=0` | List tickets with the requester's full `name` and queue position. Defaults to `waiting`, `limit=20`, and `offset=0`. `service_id` is optional and the maximum limit is 100. | 200 | 400 | FR-06, FR-08, FR-27 |
 | `POST /api/v1/tickets` | Join the queue with the requester's full `name` and return the created ticket | 201 | 400, 422 | FR-01, FR-02 |
-| `GET /api/v1/tickets/{id}` | One ticket with the requester's full `name` and its position in line | 200 | 404 | FR-03, FR-04 |
+| `GET /api/v1/tickets/{id}` | One ticket with the requester's full `name`, queue position when waiting, and printing estimate when available | 200 | 404 | FR-03, FR-04, FR-27 |
 | `PATCH /api/v1/tickets/{id}` | Change status (start printing, ready, done, cancel) | 200 | 404, 409, 422 | FR-05, FR-09, FR-10 |
 | `DELETE /api/v1/tickets/{id}` | Permanently remove a request | 204 | 404 | FR-13 |
 | `POST /api/v1/services/{id}/call-next` | Start the oldest waiting request for an available service in one transaction. Return 409 for a busy service, an empty queue, or a locked queue head. | 200 | 404, 409 | FR-07, FR-17 |
@@ -34,9 +34,9 @@
 | `POST /api/v1/services` | Add a service | 201 | 400, 409, 422 | FR-14 |
 | `PATCH /api/v1/services/{id}` | Rename a service or turn it on or off | 200 | 404, 409, 422 | FR-14 |
 | `DELETE /api/v1/services/{id}` | Delete a service that has no tickets | 204 | 404, 409 | FR-14 |
-| `GET /api/v1/reports/daily-requests` | Daily counts and completion rates for up to seven dates with requests, totals for those dates, and today's counts and average wait by service | 200 | | FR-22 |
-| `GET /api/v1/reports/paper-usage` | Totals and breakdown for ready or done requests on up to seven recent matching completion dates. Optional filters are `service_id`, `paper_type`, `paper_size` and `color_mode`. | 200 | | FR-23 |
-| `GET /api/v1/reports/average-times` | Average waiting and printing times across all services, overall and today | 200 | | FR-24 |
+| `GET /api/v1/reports/daily-requests` | Daily counts and numeric completion rates for up to seven dates with requests, overall totals for those dates, and today's counts and average wait in seconds by service | 200 | | FR-22 |
+| `GET /api/v1/reports/paper-usage` | Totals and breakdown for ready or done requests on up to seven recent matching completion dates. Optional filters are `service_id`, `paper_type`, `paper_size` and `color_mode`. | 200 | 400 | FR-23 |
+| `GET /api/v1/reports/average-times` | Average waiting and printing times in seconds across all services, overall and today | 200 | | FR-24 |
 
 Rules for the status changes (`PATCH /tickets/{id}`):
 

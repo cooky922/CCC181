@@ -16,7 +16,7 @@ A ★ marks a requirement that is specific to printing.
  
 | ID | Requirement | Priority | Stores data? | Status |
 | --- | --- | --- | --- | --- |
-| FR-01 | A requester can submit their full name, a service, one PDF file and its print specifications (color mode, copies, paper type, paper size, side mode, and other instructions). | Must | Yes | Built (Week 3), Full name: This week, API: This week |
+| FR-01 | A requester can submit their full name, a service, one PDF file and its print specifications (color mode, copies, paper type, paper size, side mode, and other instructions). | Must | Yes | Built (Week 3), API: This week |
 | FR-02 | A requester can receive a ticket number after submitting their print request. | Must | Yes | Built (Week 3), API: This week |
 | FR-03 | A requester can see how many requests are ahead of theirs and the current status of their print request. | Must | Yes | Built (Week 3), API: This week |
 | FR-04 | A requester can see their queue position and status being updated automatically on their ticket page. | Should | No | Built (Week 3), API: This week |

@@ -15,19 +15,20 @@ from flask import (
     url_for,
 )
 from flask_migrate import Migrate
-from sqlalchemy import func
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DataError, IntegrityError
 from werkzeug.exceptions import RequestEntityTooLarge
 
+from api import api, http_error, is_api_path
 from models import Service, Ticket, db
 from queries import (
+    change_ticket_status,
     get_average_times,
-    get_daily_request_summary,
-    get_daily_service_report,
+    get_daily_requests_report,
     get_or_create_user,
-    get_printed_requests,
+    get_paper_usage_report,
     get_queue_position,
+    get_services,
     get_ticket_counts_by_status,
     get_ticket_for_update,
     get_ticket_list,
@@ -41,9 +42,11 @@ from utils import (
     MAX_ID,
     PAPER_SIZES,
     PAPER_TYPES,
+    PAPER_USAGE_CHOICES,
     SIDE_MODES,
     STAFF_FILTERS,
     STATUS_TEMPLATE_CONTEXT,
+    TicketStatus,
     UPLOAD_DIR,
     calculate_print_estimate,
     chosen_filter,
@@ -53,14 +56,12 @@ from utils import (
     delete_pdf,
     describe_ticket,
     estimate_ticket_printing,
+    inspect_pdf_upload,
     local_time,
     normalize_page_range,
-    read_pdf_page_count,
     report_duration,
     save_pdf,
     saved_pdf,
-    summarize_paper_usage,
-    validate_pdf_upload,
 )
 
 
@@ -76,6 +77,7 @@ app.config["SQLALCHEMY_ECHO"] = os.environ.get("SQLALCHEMY_ECHO") == "1"
 
 db.init_app(app)
 migrate = Migrate(app, db)
+app.register_blueprint(api)
 
 # Template filters and context
 app.add_template_filter(estimate_ticket_printing, "print_estimate")
@@ -87,18 +89,11 @@ def inject_status_words():
     return STATUS_TEMPLATE_CONTEXT
 
 # Request helpers
-def all_services():
-    return db.session.scalars(db.select(Service).order_by(Service.name)).all()
-
-def active_services():
-    stmt = db.select(Service).filter_by(active=True).order_by(Service.name)
-    return db.session.scalars(stmt).all()
-
-def form_context(form, errors, pending=None):
+def form_context(form, errors, pending=None, *, services=None):
     return dict(
         form=form,
         errors=errors,
-        services=active_services(),
+        services=get_services(active_only=True) if services is None else services,
         pending=pending,
         color_modes=COLOR_MODES,
         paper_types=PAPER_TYPES,
@@ -113,6 +108,37 @@ def back_to_dashboard():
         status=chosen_filter(request.form.get("view")),
         service_id=request.form.get("selected_service_id", type=int),
     ))
+
+def requester_status(ticket):
+    """Build the status shared by the ticket page and its polling route."""
+    position, in_line = (None, None)
+    if ticket.status == TicketStatus.WAITING:
+        position, in_line = get_queue_position(ticket.id)
+    return {**describe_ticket(ticket, position, in_line), "updated": clock()}
+
+def prepare_join_pdf(form, upload, errors):
+    """Validate a new PDF or reopen the pending file from a previous attempt."""
+    stored_name = saved_pdf(form.get("pending_file"))
+    label = form.get("pending_label", "")[:120] if stored_name else ""
+    if upload is not None and upload.filename:
+        try:
+            new_label, page_count = inspect_pdf_upload(upload, joining=True)
+        except ValueError as error:
+            errors["file"] = str(error)
+        else:
+            stored_name = save_pdf(upload, replaces=stored_name)
+            return {"file": stored_name, "label": new_label, "page_count": page_count}
+    elif stored_name is None:
+        errors["file"] = "Attach the PDF you want to be printed."
+
+    if stored_name is None:
+        return None
+    try:
+        page_count = count_saved_pdf_pages(stored_name)
+    except (OSError, ValueError) as error:
+        errors.setdefault("file", str(error) or "We could not read this PDF.")
+        page_count = None
+    return {"file": stored_name, "label": label, "page_count": page_count}
 
 def start_printing(service_id=None, ticket_id=None):
     if service_id is not None and not 0 < service_id <= MAX_ID:
@@ -153,7 +179,8 @@ def join_form():
 @app.post("/join")
 def join():
     form = request.form
-    name = clean_name(form.get("name", ""))
+    name = clean_name(form.get("name"))
+    services = get_services(active_only=True)
     service_id = form.get("service_id", type=int)
     service = db.session.get(Service, service_id) if service_id and 0 < service_id <= MAX_ID else None
     color_mode = form.get("color_mode", "")
@@ -163,47 +190,20 @@ def join():
     page_range = form.get("page_range", "").strip()
     side_mode = form.get("side_mode", "single")
     notes = form.get("notes", "").strip()
-    upload = request.files.get("file")
-    kept_name = saved_pdf(form.get("pending_file", ""))
-    stored_name = kept_name
-    file_label = form.get("pending_label", "")[:120] if kept_name else ""
-
     errors = {}
     if not name:
         errors["name"] = "Enter your full name."
     elif len(name) > 150:
         errors["name"] = "Keep your full name to 150 characters or fewer."
-    if not active_services():
+    if not services:
         errors["service_id"] = "No service is active right now. Please try again later."
     elif service is None:
         errors["service_id"] = "Choose a service."
     elif not service.active:
         errors["service_id"] = "That service is not available anymore. Choose another one."
 
-    # Check whether the user selected a NEW file.
-    # An empty filename means no new file was selected.
-    has_new_upload = upload is not None and bool(upload.filename)
-
-    if has_new_upload:
-        try:
-            validate_pdf_upload(upload, joining=True)
-        except ValueError as error:
-            errors["file"] = str(error)
-        else:
-            # Keep a valid PDF available if another field has an error.
-            stored_name, file_label = save_pdf(upload, replaces=kept_name)
-
-    elif not kept_name:
-        # No new file was selected and no previously uploaded PDF exists.
-        errors["file"] = "Attach the PDF you want to be printed."
-
-    page_count = None
-    if stored_name:
-        try:
-            page_count = count_saved_pdf_pages(stored_name)
-        except (OSError, ValueError) as exception:
-            errors["file"] = str(exception) or "We could not read this PDF."
-
+    pending = prepare_join_pdf(form, request.files.get("file"), errors)
+    page_count = pending["page_count"] if pending else None
     try:
         normalized_page_range = normalize_page_range(page_range, page_count)
     except ValueError as exception:
@@ -228,21 +228,19 @@ def join():
     if len(notes) > 300:
         errors["notes"] = "Keep additional instructions under 300 characters."
 
-    pending = {"file": stored_name, "label": file_label, "page_count": page_count} if stored_name else None
-
     if errors:
-        if active_services():
+        if services:
             flash("Please fix the highlighted fields.", "danger")
         else:
             flash("No service is available right now. Come back later.", "danger")
-        return render_template("join.html", **form_context(form, errors, pending)), 400
+        return render_template("join.html", **form_context(form, errors, pending, services=services)), 400
 
     try:
         ticket = Ticket(
             user=get_or_create_user(name),
             service=service,
-            file_name=file_label,
-            stored_name=stored_name,
+            file_name=pending["label"],
+            stored_name=pending["file"],
             color_mode=color_mode,
             copies=copies,
             page_count=page_count,
@@ -265,7 +263,7 @@ def join():
 @app.get("/services.json")
 def services_json():
     """The services people can choose right now. The join page asks for this every 10 seconds."""
-    return jsonify([{"id": s.id, "name": s.name} for s in active_services()])
+    return jsonify([{"id": s.id, "name": s.name} for s in get_services(active_only=True)])
 
 @app.get("/join/pdf/pending-upload/<name>")
 def pending_upload(name):
@@ -291,8 +289,7 @@ def pdf_page_count_preview():
     if upload is None or not upload.filename:
         return jsonify(error="Choose a PDF file first."), 400
     try:
-        validate_pdf_upload(upload)
-        count = read_pdf_page_count(upload.stream)
+        _, count = inspect_pdf_upload(upload)
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
 
@@ -322,33 +319,26 @@ def printing_estimate_preview():
 @app.get("/queue/<int:ticket_id>")
 def ticket(ticket_id):
     t = db.get_or_404(Ticket, ticket_id)
-    position, in_line = get_queue_position(t.id)
+    info = requester_status(t)
     return render_template("ticket.html",
                            ticket=t,
                            service=t.service,
-                           info=describe_ticket(t, position, in_line),
+                           info=info,
                            name=t.user.name,
-                           updated=clock())
+                           updated=info["updated"])
 
 @app.get("/queue/<int:ticket_id>/status.json")
 def ticket_status(ticket_id):
-    t = db.get_or_404(Ticket, ticket_id)
-    position, in_line = get_queue_position(t.id)
-    return jsonify({**describe_ticket(t, position, in_line), "updated": clock()})
+    return jsonify(requester_status(db.get_or_404(Ticket, ticket_id)))
 
 @app.post("/queue/<int:ticket_id>/leave")
 def leave(ticket_id):
-    t = get_ticket_for_update(ticket_id)
-    if t is None:
+    result = change_ticket_status(ticket_id, TicketStatus.CANCELLED)
+    if result == "missing":
         abort(404)
-    if t.status != "waiting":
-        db.session.rollback()
+    if result == "invalid":
         flash("Only a request that is still waiting can be cancelled.", "warning")
         return redirect(url_for("ticket", ticket_id=ticket_id))
-    t.status = "cancelled"  # soft delete: the row stays for reports
-    t.finished_at = func.statement_timestamp()
-    delete_pdf(t)
-    db.session.commit()
     flash(f"Request #{ticket_id} was cancelled. You can send a new request anytime.", "info")
     return redirect(url_for("index"))
 
@@ -356,14 +346,15 @@ def leave(ticket_id):
 @app.get("/staff")
 def staff_dashboard():
     view = chosen_filter(request.args.get("status"))
-    services = {service.id: service for service in all_services()}
+    services = {service.id: service for service in get_services()}
     service_id = request.args.get("service_id", type=int)
     if service_id not in services:
         service_id = None
     rows = get_ticket_list(status=None if view == "all" else view, service_id=service_id)
     counts = get_ticket_counts_by_status(service_id)
+    printing_rows = rows if view == "all" else get_ticket_list(TicketStatus.PRINTING.value, service_id)
     printing = {
-        ticket.service_id: ticket for ticket in get_ticket_list("printing", service_id)
+        ticket.service_id: ticket for ticket in printing_rows if ticket.status == TicketStatus.PRINTING
     }
     return render_template(
         "staff.html",
@@ -381,30 +372,25 @@ def staff_dashboard():
 
 @app.get("/staff/reports")
 def staff_reports():
-    filter_options = (
-        ("service_id", "Service", {service.id: service.name for service in all_services()}),
-        ("paper_size", "Paper size", {size: size for size in PAPER_SIZES}),
-        ("paper_type", "Paper type", {paper_type: paper_type for paper_type in PAPER_TYPES}),
-        ("color_mode", "Color mode", {color: color for color in COLOR_MODES}),
-    )
+    filter_options = [
+        ("service_id", "Service", {service.id: service.name for service in get_services()}),
+    ]
+    for name, choices in PAPER_USAGE_CHOICES.items():
+        label = name.replace("_", " ").capitalize()
+        filter_options.append((name, label, {choice: choice for choice in choices}))
     selected_filters = {}
     for name, _label, options in filter_options:
         value = request.args.get(name, type=int if name == "service_id" else str)
         selected_filters[name] = value if value in options else None
 
-    days = get_daily_request_summary()
-    paper, paper_totals = summarize_paper_usage(get_printed_requests(selected_filters))
+    daily = get_daily_requests_report()
+    paper, paper_totals = get_paper_usage_report(selected_filters)
 
-    joined = sum(day.joined for day in days)
-    done = sum(day.done for day in days)
     return render_template(
         "reports.html",
-        days=days,
-        joined=joined,
-        done=done,
-        cancelled=sum(day.cancelled for day in days),
-        done_pct=100 * done / joined if joined else None,
-        services=get_daily_service_report(),
+        days=daily.days,
+        **daily.overall,
+        services=daily.services_today,
         filter_options=filter_options,
         selected_filters=selected_filters,
         paper=paper,
@@ -421,49 +407,44 @@ def staff_call_next():
         start_printing(service_id=service_id, ticket_id=request.form.get("ticket_id", type=int))
     return back_to_dashboard()
 
+STAFF_STATUS_ACTIONS = {
+    "ready": (
+        TicketStatus.READY,
+        "Only the request that is printing can be marked ready.",
+        "Ticket #{ticket_id} is ready for pickup.",
+        "success",
+    ),
+    "done": (
+        TicketStatus.DONE,
+        "Only a ready request can be marked done.",
+        "Ticket #{ticket_id} is done.",
+        "success",
+    ),
+    "cancel": (
+        TicketStatus.CANCELLED,
+        "Only a waiting request can be cancelled.",
+        "Ticket #{ticket_id} was cancelled.",
+        "info",
+    ),
+}
+
 @app.post("/staff/tickets/<int:ticket_id>/<action>")
 def staff_action(ticket_id, action):
-    # Data-changing actions use POST, and the server re-checks every rule.
-    if action not in ("start", "ready", "done", "cancel"):
-        abort(404)
     if action == "start":
         start_printing(ticket_id=ticket_id)
         return back_to_dashboard()
 
-    t = get_ticket_for_update(ticket_id)
-    if t is None:
+    transition = STAFF_STATUS_ACTIONS.get(action)
+    if transition is None:
         abort(404)
-    status = t.status
-
-    if action == "ready":
-        if status != "printing":
-            db.session.rollback()
-            flash("Only the request that is printing can be marked ready.", "warning")
-        else:
-            t.status = "ready"
-            t.ready_at = func.statement_timestamp()
-            db.session.commit()
-            flash(f"Ticket #{ticket_id} is ready for pickup.", "success")
-    elif action == "done":
-        if status != "ready":
-            db.session.rollback()
-            flash("Only a ready request can be marked done.", "warning")
-        else:
-            t.status = "done"
-            t.finished_at = func.statement_timestamp()
-            delete_pdf(t)
-            db.session.commit()
-            flash(f"Ticket #{ticket_id} is done.", "success")
-    else:  # cancel
-        if status != "waiting":
-            db.session.rollback()
-            flash("Only a waiting request can be cancelled.", "warning")
-        else:
-            t.status = "cancelled"
-            t.finished_at = func.statement_timestamp()
-            delete_pdf(t)
-            db.session.commit()
-            flash(f"Ticket #{ticket_id} was cancelled.", "info")
+    target, invalid_message, success_message, category = transition
+    result = change_ticket_status(ticket_id, target)
+    if result == "missing":
+        abort(404)
+    if result == "invalid":
+        flash(invalid_message, "warning")
+    else:
+        flash(success_message.format(ticket_id=ticket_id), category)
     return back_to_dashboard()
 
 @app.post("/staff/tickets/<int:ticket_id>/delete")
@@ -496,11 +477,11 @@ def staff_file(ticket_id):
 # Staff service management routes
 @app.get("/staff/services")
 def services_list():
-    return render_template("services.html", services=all_services())
+    return render_template("services.html", services=get_services())
 
 @app.post("/staff/services")
 def service_create():
-    name = clean_name(request.form.get("name", ""))
+    name = clean_name(request.form.get("name"))
     if not name or len(name) > 100:
         flash("Enter a service name (up to 100 characters).", "danger")
         return redirect(url_for("services_list"))
@@ -516,7 +497,7 @@ def service_create():
 @app.post("/staff/services/<int:service_id>/edit")
 def service_edit(service_id):
     s = db.get_or_404(Service, service_id)
-    name = clean_name(request.form.get("name", ""))
+    name = clean_name(request.form.get("name"))
     if not name or len(name) > 100:
         flash("Enter a service name (up to 100 characters).", "danger")
         return redirect(url_for("services_list"))
@@ -556,6 +537,8 @@ def value_out_of_range(_err):
 
 @app.errorhandler(404)
 def page_not_found(error):
+    if is_api_path():
+        return http_error(error)
     return render_template("404.html"), 404
 
 # CLI commands

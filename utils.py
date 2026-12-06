@@ -1,13 +1,13 @@
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from enum import StrEnum
 import os
 import re
 import uuid
 
 from pypdf import PdfReader
 from werkzeug.utils import secure_filename
-
 
 # Paths and validation limits
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -18,175 +18,159 @@ PAGE_RANGE_MAX_LENGTH = 150
 PAGE_RANGE_PATTERN = re.compile(
     r"^[1-9][0-9]*(?:\s*-\s*[1-9][0-9]*)?(?:\s*,\s*[1-9][0-9]*(?:\s*-\s*[1-9][0-9]*)?)*$"
 )
-
+PH_TIME = timezone(timedelta(hours=8))  # Philippine time has no daylight saving
 
 # Print settings
 COLOR_MODES = ["Grayscale", "Colored"]
 PAPER_TYPES = ["Bond Paper", "Photo Paper", "Sticker Paper", "Vellum Paper", "Cardstock"]
 PAPER_SIZES = ["Short", "A4", "Long"]
 DOUBLE_SIDED_PAPER_TYPES = {"Bond Paper", "Cardstock", "Vellum Paper"}
+PAPER_USAGE_CHOICES = {
+    "paper_size": PAPER_SIZES,
+    "paper_type": PAPER_TYPES,
+    "color_mode": COLOR_MODES,
+}
 SIDE_MODES = [
     ("single", "Single-sided"),
     ("double", "Double-sided (back-to-back)"),
 ]
 
-
 # Ticket display and staff filters
-STATUS_DISPLAY = {
-    "waiting": {
-        "label": "Waiting",
-        "badge": "text-bg-warning",
-        "color": "text-warning-emphasis",
-    },
-    "printing": {
-        "label": "Printing",
-        "badge": "text-bg-primary",
-        "color": "text-primary-emphasis",
-    },
-    "ready": {
-        "label": "Ready for pickup",
-        "badge": "text-bg-success",
-        "color": "text-success-emphasis",
-    },
-    "done": {
-        "label": "Done",
-        "badge": "text-bg-dark",
-        "color": "text-dark-emphasis",
-    },
-    "cancelled": {
-        "label": "Cancelled",
-        "badge": "text-bg-danger",
-        "color": "text-danger-emphasis",
-    },
-}
+class TicketStatus(StrEnum):
+    WAITING = ("waiting", "Waiting", "warning", "Your place in the queue is being updated.")
+    PRINTING = ("printing", "Printing", "primary", "Your request is being printed.")
+    READY = ("ready", "Ready for pickup", "success", "Ready! Please pick it up at the printing station.")
+    DONE = ("done", "Done", "dark", "Completed. Thank you!")
+    CANCELLED = ("cancelled", "Cancelled", "danger", "This request was cancelled.")
+
+    def __new__(cls, value, label, theme, message):
+        """Attach display metadata to a status with a stable string value."""
+        status = str.__new__(cls, value)
+        status._value_ = value
+        status.label = label
+        status.badge = f"text-bg-{theme}"
+        status.color = f"text-{theme}-emphasis"
+        status.message = message
+        return status
 
 STATUS_TEMPLATE_CONTEXT = {
-    "STATUS_LABELS": {status: display["label"] for status, display in STATUS_DISPLAY.items()},
-    "STATUS_BADGE": {status: display["badge"] for status, display in STATUS_DISPLAY.items()},
-    "STATUS_COLOR": {status: display["color"] for status, display in STATUS_DISPLAY.items()},
+    "STATUS_LABELS": {status.value: status.label for status in TicketStatus},
+    "STATUS_BADGE": {status.value: status.badge for status in TicketStatus},
+    "STATUS_COLOR": {status.value: status.color for status in TicketStatus},
 }
 
 STAFF_FILTERS = {
-    "waiting": "Waiting",
-    "ready": "Ready",
-    "done": "Done",
-    "cancelled": "Cancelled",
+    TicketStatus.WAITING.value: TicketStatus.WAITING.label,
+    TicketStatus.READY.value: "Ready",
+    TicketStatus.DONE.value: TicketStatus.DONE.label,
+    TicketStatus.CANCELLED.value: TicketStatus.CANCELLED.label,
     "all": "All requests",
 }
 CHIP_STYLE = {status: f"chip-{status}" for status in STAFF_FILTERS}
 
+def clamp(value: int, lower: int, upper: int | None = None) -> int:
+    """Keep an integer at or above lower and, when supplied, at or below upper."""
+    bounded = max(value, lower)
+    return min(bounded, upper) if upper is not None else bounded
 
 def chosen_filter(value):
-    return value if value in STAFF_FILTERS else "waiting"
-
+    """Use Waiting when the requested dashboard filter is missing or invalid."""
+    return value if value in STAFF_FILTERS else TicketStatus.WAITING.value
 
 def describe_ticket(ticket, position=None, in_line=None):
     """Build the status information shown on the requester's My Place page."""
-    status = ticket.status
-    match status:
-        case "waiting":
-            if position == 1:
-                message = "You're next!"
-            elif position is not None and in_line is not None:
-                message = f"You are number {position} of {in_line} in line"
-            else:
-                message = "Your place in the queue is being updated."
-        case "printing":
-            message = "Your request is being printed."
-        case "ready":
-            message = "Ready! Please pick it up at the printing station."
-        case "done":
-            message = "Completed. Thank you!"
-        case _:
-            message = "This request was cancelled."
+    status = TicketStatus(ticket.status)
+    message = status.message
+    if status is TicketStatus.WAITING:
+        if position == 1:
+            message = "You're next!"
+        elif position is not None and in_line is not None:
+            message = f"You are number {position} of {in_line} in line"
 
     return {
-        "status": status,
-        **STATUS_DISPLAY[status],
+        "status": status.value,
+        "label": status.label,
+        "badge": status.badge,
+        "color": status.color,
         "position": position,
         "in_line": in_line,
         "message": message,
     }
 
+def clean_name(name: str | None) -> str:
+    """Trim and collapse Unicode whitespace while preserving capitalization."""
+    return " ".join(name.split()) if name else ""
 
-# Text and time formatting
-PH_TIME = timezone(timedelta(hours=8))  # Philippine time has no daylight saving
-
-
-def clean_name(text):
-    """Collapse whitespace while preserving capitalization."""
-    return " ".join(text.split())
-
-
+# Time and date formatting
 def clock():
+    """Format the current server time for a ticket refresh label."""
     return datetime.now().strftime("%I:%M %p").lstrip("0")
-
 
 def local_time(value):
     """Show a database time in Philippine time, e.g. Nov 16, 08:01 AM."""
     return value.astimezone(PH_TIME).strftime("%b %d, %I:%M %p") if value else ""
 
-
 def report_duration(value):
+    """Format a report interval as minutes and seconds."""
     if value is None:
         return "—"
     minutes, seconds = divmod(round(value.total_seconds()), 60)
     return f"{minutes} min {seconds:02d} sec" if minutes else f"{seconds} sec"
 
-
 # PDF validation and storage
-def validate_pdf_upload(upload, *, joining=False):
+def inspect_pdf_upload(upload, *, joining=False):
+    """Return the sanitized filename and page count of a validated upload."""
     if not upload.filename.lower().endswith(".pdf"):
         message = "Only PDF files are accepted."
         if joining:
             message += " Save or export your file as a PDF first."
         raise ValueError(message)
-    if joining and len(secure_filename(upload.filename)) > 255:
+    label = secure_filename(upload.filename) or "document.pdf"
+    if joining and len(label) > 255:
         raise ValueError("That file name is too long. Rename it to under 255 characters.")
-    if upload.stream.read(5) != b"%PDF-":
-        raise ValueError("That file does not look like a valid PDF.")
-
+    return label, read_pdf_page_count(upload.stream)
 
 def read_pdf_page_count(stream):
+    """Check the PDF header, count readable pages, and rewind the stream."""
     stream.seek(0)
     try:
-        reader = PdfReader(stream, strict=False)
-        if reader.is_encrypted and not reader.decrypt(""):
+        if stream.read(5) != b"%PDF-":
+            raise ValueError("That file does not look like a valid PDF.")
+        stream.seek(0)
+        try:
+            reader = PdfReader(stream, strict=False)
+            locked = reader.is_encrypted and not reader.decrypt("")
+            count = 0 if locked else len(reader.pages)
+        except Exception as exc:
             raise ValueError(
-                "Password-protected PDFs are not supported. Upload an unlocked PDF."
-            )
-        count = len(reader.pages)
-    except Exception as exc:
-        if isinstance(exc, ValueError) and str(exc).startswith("Password-protected"):
-            raise
-        raise ValueError(
-            "We could not read this PDF. Please export it again as a valid, unlocked PDF."
-        ) from exc
+                "We could not read this PDF. Please export it again as a valid, unlocked PDF."
+            ) from exc
+        if locked:
+            raise ValueError("Password-protected PDFs are not supported. Upload an unlocked PDF.")
+        if count < 1:
+            raise ValueError("The uploaded PDF must contain at least one page.")
+        return count
     finally:
         stream.seek(0)
 
-    if count < 1:
-        raise ValueError("The uploaded PDF must contain at least one page.")
-    return count
-
-
 def saved_pdf(name):
     """Return the name of a safe, previously saved PDF still on disk."""
-    if SAVED_PDF.match(name or "") and os.path.exists(os.path.join(UPLOAD_DIR, name)):
+    if SAVED_PDF.fullmatch(name or "") and os.path.isfile(os.path.join(UPLOAD_DIR, name)):
         return name
     return None
 
-
 def count_saved_pdf_pages(stored_name):
+    """Read the page count when a previously uploaded file is reused."""
     with open(os.path.join(UPLOAD_DIR, stored_name), "rb") as pdf_file:
         return read_pdf_page_count(pdf_file)
 
-
 def _remove_saved_pdf(stored_name):
+    """Remove a stored PDF and tolerate a file that is already absent."""
     path = os.path.join(UPLOAD_DIR, stored_name)
-    if os.path.exists(path):
+    try:
         os.remove(path)
-
+    except FileNotFoundError:
+        pass
 
 def save_pdf(upload, *, replaces=None):
     """Save a validated upload and replace its previous pending PDF, if any."""
@@ -195,8 +179,7 @@ def save_pdf(upload, *, replaces=None):
     upload.save(os.path.join(UPLOAD_DIR, stored_name))
     if replaces:
         _remove_saved_pdf(replaces)
-    return stored_name, secure_filename(upload.filename) or "document.pdf"
-
+    return stored_name
 
 def delete_pdf(ticket):
     """Delete the ticket's PDF from the server and forget its name (FR-12)."""
@@ -204,9 +187,9 @@ def delete_pdf(ticket):
         _remove_saved_pdf(ticket.stored_name)
         ticket.stored_name = None
 
-
 # Page selection, print estimates, and paper usage
 def _parse_page_range(value, page_count):
+    """Validate the selection and return inclusive page intervals."""
     raw = (value or "").strip()
     if not raw or raw.lower() in {"all", "all pages"}:
         return []
@@ -235,10 +218,9 @@ def _parse_page_range(value, page_count):
         ranges.append((start, end))
     return ranges
 
-
 def _count_selected_pages(ranges):
+    """Count the pages in validated, nonoverlapping ranges."""
     return sum(end - start + 1 for start, end in ranges)
-
 
 def normalize_page_range(value, page_count):
     """Return a normalized selection, or None for all pages."""
@@ -247,18 +229,18 @@ def normalize_page_range(value, page_count):
         return None
     return ", ".join(str(start) if start == end else f"{start}-{end}" for start, end in ranges)
 
-
 @dataclass(frozen=True)
 class PrintEstimate:
     pages_per_copy: int
     total_printed_pages: int
     total_sheets: int
-    paper_savings: int
-
 
 def calculate_print_estimate(page_count, page_range, copies, side_mode):
-    if page_count is None or page_count < 1:
+    """Calculate printed pages and sheets from the selected pages and copies."""
+    if type(page_count) is not int or not 1 <= page_count <= MAX_ID:
         raise ValueError("Upload a readable PDF to estimate printing.")
+    if page_range is not None and not isinstance(page_range, str):
+        raise ValueError("Enter a page range or leave it blank for all pages.")
     if type(copies) is not int or not 1 <= copies <= 100:
         raise ValueError("Enter a number of copies from 1 to 100.")
     if side_mode not in ("single", "double"):
@@ -270,8 +252,7 @@ def calculate_print_estimate(page_count, page_range, copies, side_mode):
     sheets_per_copy = (pages + 1) // 2 if side_mode == "double" else pages
     printed_pages = pages * copies
     sheets = sheets_per_copy * copies
-    return PrintEstimate(pages, printed_pages, sheets, printed_pages - sheets)
-
+    return PrintEstimate(pages, printed_pages, sheets)
 
 def estimate_ticket_printing(ticket):
     """Return no estimate when historical printing data is missing or invalid."""
@@ -282,7 +263,6 @@ def estimate_ticket_printing(ticket):
     except ValueError:
         return None
 
-
 @dataclass
 class PaperUsage:
     requests: int = 0
@@ -292,6 +272,7 @@ class PaperUsage:
     unknown_pages: int = 0
 
     def add(self, ticket, estimate):
+        """Add a ticket to the counts, with separate tracking for missing estimates."""
         self.requests += 1
         self.copies += ticket.copies
         if estimate is None:
@@ -300,8 +281,8 @@ class PaperUsage:
         self.printed_pages = (self.printed_pages or 0) + estimate.total_printed_pages
         self.sheets_used = (self.sheets_used or 0) + estimate.total_sheets
 
-
 def summarize_paper_usage(tickets):
+    """Aggregate paper usage overall and by paper type, size, and color."""
     groups = defaultdict(PaperUsage)
     totals = PaperUsage()
     for ticket in tickets:
@@ -309,3 +290,14 @@ def summarize_paper_usage(tickets):
         groups[ticket.paper_type, ticket.paper_size, ticket.color_mode].add(ticket, estimate)
         totals.add(ticket, estimate)
     return dict(groups), totals
+
+def summarize_daily_requests(days):
+    """Total the displayed dates and calculate the overall completion rate."""
+    joined = sum(day.joined for day in days)
+    done = sum(day.done for day in days)
+    return {
+        "joined": joined,
+        "done": done,
+        "cancelled": sum(day.cancelled for day in days),
+        "done_pct": 100 * done / joined if joined else None,
+    }

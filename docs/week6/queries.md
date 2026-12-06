@@ -50,9 +50,9 @@ WITH line AS (
     FROM tickets
     WHERE status = 'waiting'
 )
-SELECT position, in_line
+SELECT id, position, in_line
 FROM line
-WHERE id = :ticket_id
+WHERE id IN :ticket_ids
 ```
 
 ## Part 4: Staff reports
