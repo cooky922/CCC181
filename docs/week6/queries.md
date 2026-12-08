@@ -157,3 +157,7 @@ FROM completed;
 | --- | --- | --- | --- |
 | Daily summary, today | joined 5, done 2, cancelled 1, 40.0% | joined 5, done 2, cancelled 1, 40.0% | Yes |
 | Today by service | Printing 4, Rush printing 1 | Printing 4, Rush printing 1 | Yes |
+| Today by service, including a service with no tickets | Printing 4, Rush Printing 1, Deferred Printing 0 | Printing 4, Rush Printing 1, Deferred Printing 0 | Yes |
+| Paper Usage, filtered to Printing, Bond Paper, A4, and Grayscale | 2 requests, 3 copies, 8 printed pages, 6 sheets | 2 requests, 3 copies, 8 printed pages, 6 sheets | Yes |
+
+For Paper Usage, the first completed ticket had a three-page PDF with two double-sided copies. It used six printed pages and four sheets because each copy needed two sheets. The second completed ticket had one single-sided copy of a two-page PDF and used two printed pages and two sheets.

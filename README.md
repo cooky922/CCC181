@@ -4,6 +4,8 @@ Paprintco is a basic printing service queue system designed for students who nee
 
 Requirements: [docs/requirements.md](docs/requirements.md)
 
+API Documentation: [docs/api.md](docs/api.md)
+
 Week 4 documents: [schema and ERD](docs/week4/schema.md), [schema review](docs/week4/schema-review.md)
 
 ## How to run it
