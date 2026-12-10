@@ -23,6 +23,8 @@ Base URL: `http://127.0.0.1:5000/api/v1`
 
 JSON requests use `Content-Type: application/json`. JSON responses, including errors, use `application/json`. Each error has `title` and `status`, with `errors` for field validation when available.
 
+The examples come from local Postman CLI runs with synthetic data. I edited example names and dates for presentation.
+
 ---
 
 ### GET /api/v1/services
@@ -178,7 +180,7 @@ The request omits `active`, so it defaults to `true` in the response.
 
 ### PATCH /api/v1/services/{id}
 
-Update `name`, `active`, or both. Deactivation prevents submissions and new printing starts. Existing tickets stay linked to the service, and staff can finish tickets already printing or ready.
+Update `name`, `active`, or both. Deactivation blocks new requests and printing starts. Existing tickets stay linked to the service, and staff can finish tickets already printing or ready.
 
 **Path parameters:** `id` (service ID)
 
@@ -870,7 +872,7 @@ A locked oldest waiting ticket also gives `409`.
 
 ### GET /api/v1/reports/daily-requests
 
-Return `daily` counts for up to seven Philippine submission dates with tickets, newest first. `joined` counts all tickets submitted that day. `done` and `cancelled` count their current status. `done_pct` is a percentage. `overall` sums the displayed dates and recalculates the percentage, or returns `null` for the percentage when there are no tickets. `services_today` includes services with zero submissions. Its `avg_wait_seconds` measures submission to ready time for qualifying tickets submitted today, or is `null`.
+Report dates use the `Asia/Manila` time zone. `daily` returns counts for up to seven request dates with tickets, newest first. `joined` counts all tickets requested that day. `done` and `cancelled` count tickets by their current status. `done_pct` is a percentage. `overall` sums the displayed dates and recalculates the percentage, or returns `null` for the percentage when there are no tickets. `services_today` counts requests of every status and includes services with zero requests. Its `avg_wait_seconds` measures the average from request time to ready time for today's tickets with a recorded ready time, or is `null`.
 
 **Parameters:** none
 
@@ -935,7 +937,7 @@ Return `daily` counts for up to seven Philippine submission dates with tickets, 
 
 ### GET /api/v1/reports/paper-usage
 
-Return `filters`, `totals`, and a `breakdown` by paper type, size, and color. Counts cover ready and done tickets across up to seven recent Philippine ready dates matching the filters. Totals include requests, copies, estimated printed pages and sheets, and `unknown_pages` for tickets without estimates. Page and sheet totals are `null` when no estimates are available.
+Return `filters`, `totals`, and a `breakdown` by paper type, size, and color. Counts cover ready and done tickets across up to seven recent ready dates matching the filters. Totals include requests, copies, estimated printed pages and sheets, and `unknown_pages` for tickets without estimates. Page and sheet totals are `null` when no estimates are available.
 
 **Query parameters:** optional `service_id`, `paper_type`, `paper_size`, and `color_mode`. Use the same values as ticket creation. Omitted filters use all values.
 
@@ -1014,7 +1016,7 @@ Return `filters`, `totals`, and a `breakdown` by paper type, size, and color. Co
 
 ### GET /api/v1/reports/average-times
 
-Return the Philippine date `today` and overall and daily waiting and printing averages in seconds. Waiting time runs from submission to ready. Printing time runs from print start to ready. Today's waiting average uses the submission date, and today's printing average uses the ready date. A missing average is `null`.
+Return the date `today` and overall and daily waiting and printing averages in seconds. Waiting time runs from request to ready. Printing time runs from print start to ready. Today's waiting average uses the request date, and today's printing average uses the ready date. A missing average is `null`.
 
 **Parameters:** none
 

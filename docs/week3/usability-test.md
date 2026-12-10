@@ -14,7 +14,7 @@
 ### Note/Setup:
 - My participant played both roles: the student who wants a print, and the staff member.
 - I restarted the app before the session so the sample data was reset. The queue started with #1 waiting and #2 printing, so her new request got ticket #3.
-- I ran task 1, then task 3, then task 2. After she submitted her request, she moved to the staff dashboard, where she could see her own newly added ticket (#3) in the waiting list and work the queue. In task 2 she went back to My place and could see the changes that her staff actions had made to her ticket.
+- I ran task 1, then task 3, then task 2. After she requested printing, she moved to the staff dashboard, where she could see her own newly added ticket (#3) in the waiting list and work the queue. In task 2 she went back to My place and could see the changes that her staff actions had made to her ticket.
 - No recording was made, so I only wrote down what I observe during the session.
 
 ### Results by task

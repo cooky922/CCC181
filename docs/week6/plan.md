@@ -1,6 +1,6 @@
 # Week 6 Plan: Queries and API
 
-*NOTE:* Statuses used below: `waiting`, `printing`, `ready`, `done`, `cancelled`. Times are stored in UTC and grouped by Philippine date (`Asia/Manila`). The reports count **requests**, **copies**, **pages**, and **sheets**.
+*NOTE:* Statuses used below: `waiting`, `printing`, `ready`, `done`, `cancelled`. Times are stored in UTC and grouped by date in `Asia/Manila`. The reports count **requests**, **copies**, **pages**, and **sheets**.
 
 ## 1a. The questions my app asks
 

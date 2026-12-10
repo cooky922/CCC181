@@ -6,6 +6,8 @@ Requirements: [docs/requirements.md](docs/requirements.md)
 
 API Documentation: [docs/api.md](docs/api.md)
 
+Week 6 documents: [demo plan](docs/week6/demo-plan.md), [report](docs/week6/report.md), [Postman collection](docs/week6/Paprintco%20API.postman_collection.json)
+
 Week 4 documents: [schema and ERD](docs/week4/schema.md), [schema review](docs/week4/schema-review.md)
 
 ## How to run it

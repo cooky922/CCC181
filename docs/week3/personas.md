@@ -61,7 +61,7 @@ It is 2 PM and the office is crowded. Renebel opens the Paprintco staff dashboar
  
 ### What this means for my interface
 
-1. Because Renebel is unsure which request to entertain first, the dashboard must arrange print requests by submission time and provide a clear "Print next" button to help process requests fairly.
+1. Because Renebel is unsure which request to entertain first, the dashboard must arrange tickets by the time they were requested and provide a clear "Print next" button to help process requests fairly.
 2. Because he needs to process requests efficiently, each request must clearly display the uploaded PDF, paper size, paper type, color mode for the entire document, and number of copies.
 3. Because the office is busy and he prints in between, status buttons must be one click, and a status must be shown in words, not only color.
 4. Because many requesters ask "is mine done?", status changes must show on the requester's ticket automatically, so he does not have to answer in chat.

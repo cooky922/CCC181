@@ -24,16 +24,24 @@ SELECT t.id,
        t.printing_at,
        t.ready_at,
        t.finished_at,
+       t.status = 'waiting' AND COALESCE(
+           now() - t.created_at > (
+               SELECT AVG(ready_at - created_at)
+               FROM tickets
+               WHERE status IN ('ready', 'done') AND ready_at IS NOT NULL
+           ),
+           false
+       ) AS waiting_long,
        u.name       AS requester_name,
        s.name       AS service_name
 FROM tickets AS t
 JOIN users AS u
-    ON u.id = t.user_id
+  ON u.id = t.user_id
 JOIN services AS s
-    ON s.id = t.service_id
+  ON s.id = t.service_id
 WHERE (CAST(:status AS VARCHAR(20)) IS NULL OR t.status = :status)
-    AND (CAST(:service_id AS INTEGER) IS NULL OR t.service_id = :service_id)
-ORDER BY t.created_at, t.id;
+  AND (CAST(:service_id AS INTEGER) IS NULL OR t.service_id = :service_id)
+ORDER BY t.created_at, t.id
 ```
 
 ## Part 3: Window function: position in line
@@ -41,11 +49,11 @@ ORDER BY t.created_at, t.id;
 WITH line AS (
     SELECT id,
            ROW_NUMBER() OVER (
-                PARTITION BY service_id
-                ORDER BY created_at, id
+               PARTITION BY service_id
+               ORDER BY created_at, id
            ) AS position,
            COUNT(*) OVER (
-                PARTITION BY service_id
+               PARTITION BY service_id
            ) AS in_line
     FROM tickets
     WHERE status = 'waiting'
@@ -72,22 +80,22 @@ SELECT day, joined, done, cancelled,
 FROM daily
 WHERE day <= (now() AT TIME ZONE 'Asia/Manila')::date
 ORDER BY day DESC
-LIMIT 7;
+LIMIT 7
 ```
 
 ### 4b. Today's Requests by Service
+
 ```sql
 SELECT s.name,
        COUNT(t.id) AS requests,
-       AVG(t.ready_at - t.created_at)
-           FILTER (WHERE t.status IN ('ready', 'done')) AS avg_wait
+       AVG(t.ready_at - t.created_at) AS avg_wait
 FROM services AS s
 LEFT JOIN tickets AS t
   ON t.service_id = s.id
  AND (t.created_at AT TIME ZONE 'Asia/Manila')::date
      = (now() AT TIME ZONE 'Asia/Manila')::date
 GROUP BY s.name
-ORDER BY requests DESC, s.name;
+ORDER BY requests DESC, s.name
 ```
 
 ### 4c. Waiting Longer Than Average
@@ -123,19 +131,18 @@ WHERE day IN (
     ORDER BY day DESC
     LIMIT 7
 )
-ORDER BY paper_type, paper_size, color_mode;
+ORDER BY paper_type, paper_size, color_mode
 ```
 
 ### 4d.2. Average Waiting and Printing Times
 
 ```sql
 WITH completed AS (
-    SELECT 
-    (created_at AT TIME ZONE 'Asia/Manila')::date AS request_day,
-    (ready_at AT TIME ZONE 'Asia/Manila')::date AS ready_day,
-    ready_at - created_at AS waiting_time,
-    CASE WHEN ready_at >= printing_at
-        THEN ready_at - printing_at END AS printing_time
+    SELECT (created_at AT TIME ZONE 'Asia/Manila')::date AS request_day,
+           (ready_at AT TIME ZONE 'Asia/Manila')::date AS ready_day,
+           ready_at - created_at AS waiting_time,
+           CASE WHEN ready_at >= printing_at
+                THEN ready_at - printing_at END AS printing_time
     FROM tickets
     WHERE status IN ('ready', 'done') AND ready_at IS NOT NULL
 )
@@ -148,7 +155,7 @@ SELECT (now() AT TIME ZONE 'Asia/Manila')::date AS today,
        AVG(printing_time) FILTER (
            WHERE ready_day = (now() AT TIME ZONE 'Asia/Manila')::date
        ) AS printing_today
-FROM completed;
+FROM completed
 ```
 
 ### 4e. Expected vs. Actual Hand-Count Check
@@ -156,7 +163,7 @@ FROM completed;
 | Query | Expected (by hand) | Actual | Match? |
 | --- | --- | --- | --- |
 | Daily summary, today | joined 5, done 2, cancelled 1, 40.0% | joined 5, done 2, cancelled 1, 40.0% | Yes |
-| Today by service | Printing 4, Rush printing 1 | Printing 4, Rush printing 1 | Yes |
+| Today by service | Printing 4, Rush Printing 1 | Printing 4, Rush Printing 1 | Yes |
 | Today by service, including a service with no tickets | Printing 4, Rush Printing 1, Deferred Printing 0 | Printing 4, Rush Printing 1, Deferred Printing 0 | Yes |
 | Paper Usage, filtered to Printing, Bond Paper, A4, and Grayscale | 2 requests, 3 copies, 8 printed pages, 6 sheets | 2 requests, 3 copies, 8 printed pages, 6 sheets | Yes |
 

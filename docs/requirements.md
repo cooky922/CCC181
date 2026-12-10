@@ -16,33 +16,33 @@ A ★ marks a requirement that is specific to printing.
  
 | ID | Requirement | Priority | Stores data? | Status |
 | --- | --- | --- | --- | --- |
-| FR-01 | A requester can submit their full name, a service, one PDF file and its print specifications (color mode, copies, paper type, paper size, side mode, and other instructions). | Must | Yes | Built (Week 3), API: this week |
-| FR-02 | A requester can receive a ticket number after submitting their print request. | Must | Yes | Built (Week 3), API: this week |
-| FR-03 | A requester can see how many requests are ahead of theirs and the current status of their print request. | Must | Yes | Built (Week 3), API: this week |
-| FR-04 | A requester can see their queue position and status being updated automatically on their ticket page. | Should | No | Built (Week 3), API: this week |
-| FR-05 | A requester can cancel their request while it is still waiting. | Must | Yes | Built (Week 3), API: this week |
-| FR-06 | A staff member can see all waiting requests in queue order, with each request's print specifications. | Must | Yes | Built (Week 3), API: this week |
-| FR-07 | A staff member can start the oldest waiting request for a service, even when staff act at the same time. | Must | Yes | Built (Week 3), Transactions: This week, API: this week |
-| FR-08 | A staff member can filter all print requests by status. | Should | No | Built (Week 3), API: this week |
-| FR-09 | A staff member can click "Mark as ready" on the request that is printing. | Must | Yes | Built (Week 3), API: this week |
-| FR-10 | A staff member can click "Mark as done" on requests that are ready to be picked up. | Must | Yes | Built (Week 3), API: this week |
+| FR-01 | A requester can submit their full name, a service, one PDF file and its print specifications (color mode, copies, paper type, paper size, side mode, and other instructions). | Must | Yes | Built (Week 3), API: Built (Week 6) |
+| FR-02 | A requester can receive a ticket number after submitting their print request. | Must | Yes | Built (Week 3), API: Built (Week 6) |
+| FR-03 | A requester can see how many requests are ahead of theirs and the current status of their print request. | Must | Yes | Built (Week 3), API: Built (Week 6) |
+| FR-04 | A requester can see their queue position and status being updated automatically on their ticket page. | Should | No | Built (Week 3), API: Built (Week 6) |
+| FR-05 | A requester can cancel their request while it is still waiting. | Must | Yes | Built (Week 3), API: Built (Week 6) |
+| FR-06 | A staff member can see all waiting requests in queue order, with each request's print specifications. | Must | Yes | Built (Week 3), API: Built (Week 6) |
+| FR-07 | A staff member can start the oldest waiting request for a service, even when staff act at the same time. | Must | Yes | Built (Week 3), Transactions: Built (Week 6), API: Built (Week 6) |
+| FR-08 | A staff member can filter all print requests by status. | Should | No | Built (Week 3), API: Built (Week 6) |
+| FR-09 | A staff member can click "Mark as ready" on the request that is printing. | Must | Yes | Built (Week 3), API: Built (Week 6) |
+| FR-10 | A staff member can click "Mark as done" on requests that are ready to be picked up. | Must | Yes | Built (Week 3), API: Built (Week 6) |
 | FR-11 ★ | A staff member can open a request's PDF to check it before printing. | Must | Yes | Built (Week 3) |
-| FR-12 ★ | A requester's PDF is deleted from the server when their request is done or cancelled. | Should | Yes | Built (Week 4), API: this week |
-| FR-13 | A staff member can permanently delete a request. | Should | Yes | Built (Week 4), API: this week |
-| FR-14 | A staff member can add, rename, deactivate and delete services. | Should | Yes | Built (Week 4), API: this week |
-| FR-15 ★ | A requester can choose which pages of the PDF to print, or print all pages. | Could | Yes | This week, API: this week |
+| FR-12 ★ | A requester's PDF is deleted from the server when their request is done or cancelled. | Should | Yes | Built (Week 4), API: Built (Week 6) |
+| FR-13 | A staff member can permanently delete a request. | Should | Yes | Built (Week 4), API: Built (Week 6) |
+| FR-14 | A staff member can add, rename, deactivate and delete services. | Should | Yes | Built (Week 4), API: Built (Week 6) |
+| FR-15 ★ | A requester can choose which pages of the PDF to print, or print all pages. | Could | Yes | Built (Week 6), API: Built (Week 6) |
 | FR-16 ★ | A requester can choose different print specifications for each page. | Won't (this semester) | Yes | Later |
-| FR-17 ★ | A staff member can print only one request at a time on each service. | Must | Yes | Built (Week 3), API: this week |
+| FR-17 ★ | A staff member can print only one request at a time on each service. | Must | Yes | Built (Week 3), API: Built (Week 6) |
 | FR-18 ★ | A staff member can mark printing as unavailable with a reason (out of ink or out of paper), and a requester sees the notice and cannot submit a request until printing is available again. | Should | Yes | Later |
 | FR-19 ★ | A requester can print up to 20 pages per week, and further requests are refused once that limit is reached. | Could | Yes | Later |
 | FR-20 ★ | A staff member can place a request in the short-document queue or the long-document queue when there are two printers. | Could | Yes | Later |
 | FR-21 | A requester can request other services besides printing, such as photocopying a physical document or getting blank paper. | Could | Yes | Later |
-| FR-22 ★ | A staff member can view daily request counts, completion rates, and today's activity by service. | Should | No | This week, API: this week |
-| FR-23 ★ | A staff member can filter paper usage and view its totals and breakdown. | Should | No | This week, API: this week |
-| FR-24 ★ | A staff member can view overall and today's averages across all services. `waiting time = ready_at - created_at` and `printing time = ready_at - printing_at`. | Should | No | This week, API: this week |
-| FR-25 ★ | A staff member can identify waiting requests that exceed the average waiting time. | Could | No | This week |
-| FR-26 ★ | A requester who has uploaded their PDF can have its page count automatically detected and saved with their print request | Could | Yes | This week, API: this week |
-| FR-27 ★ | A requester can preview pages per copy and total sheets before joining. Requesters and staff can see both estimates in request details. | Should | No | This week, API: this week |
+| FR-22 ★ | A staff member can view daily request counts, completion rates, and today's activity by service. | Should | No | Built (Week 6), API: Built (Week 6) |
+| FR-23 ★ | A staff member can filter paper usage and view its totals and breakdown. | Should | No | Built (Week 6), API: Built (Week 6) |
+| FR-24 ★ | A staff member can view overall and today's averages across all services. `waiting time = ready_at - created_at` and `printing time = ready_at - printing_at`. | Should | No | Built (Week 6), API: Built (Week 6) |
+| FR-25 ★ | A staff member can identify waiting requests that exceed the average waiting time. | Could | No | Built (Week 6) |
+| FR-26 ★ | A requester who has uploaded their PDF can have its page count automatically detected and saved with their print request | Could | Yes | Built (Week 6), API: Built (Week 6) |
+| FR-27 ★ | A requester can preview pages per copy and total sheets before joining. Requesters and staff can see both estimates in request details. | Should | No | Built (Week 6), API: Built (Week 6) for saved-ticket estimates |
  
 ## Non-functional requirements
 
@@ -65,7 +65,7 @@ A ★ marks a requirement that is specific to printing.
 
 **MVP:** FR-01, FR-02, FR-03, FR-04, FR-05, FR-06, FR-07, FR-08, FR-09, FR-10, FR-11, FR-12, FR-13, FR-14, FR-17, NFR-03, NFR-04, NFR-05, NFR-10, NFR-11, NFR-12.
  
-This is the smallest useful version because a request can go all the way from submission to pickup, in first-come first-served order, with one request printing at a time and nothing lost on a restart. Everything else makes the app easier to use or cleaner to run, but the queue works without it.
+This is the smallest useful version because it covers the whole process from requesting a print job to picking it up, in first-come first-served order, with one request printing at a time and nothing lost on a restart. Everything else makes the app easier to use or cleaner to run, but the queue works without it.
  
 **Out of scope:**
  

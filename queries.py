@@ -441,8 +441,7 @@ DAILY_SUMMARY = text("""
 SERVICES_TODAY = text("""
     SELECT s.name,
            COUNT(t.id) AS requests,
-           AVG(t.ready_at - t.created_at)
-               FILTER (WHERE t.status IN ('ready', 'done')) AS avg_wait
+           AVG(t.ready_at - t.created_at) AS avg_wait
     FROM services AS s
     LEFT JOIN tickets AS t
       ON t.service_id = s.id
