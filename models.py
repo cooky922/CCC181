@@ -6,9 +6,9 @@ from sqlalchemy import (
     DateTime, 
     ForeignKey, 
     Index, 
+    Integer,
     String, 
     Text, 
-    UniqueConstraint, 
     func, 
     text, 
     true
@@ -21,8 +21,7 @@ class User(db.Model):
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    first_name: Mapped[str] = mapped_column(String(60))
-    last_name: Mapped[str] = mapped_column(String(60))
+    name: Mapped[str] = mapped_column(String(150))
     role: Mapped[str] = mapped_column(
         String(20), 
         default="requester", 
@@ -35,10 +34,14 @@ class User(db.Model):
     )
 
     __table_args__ = (
-        CheckConstraint("length(trim(first_name)) > 0", name="ck_users_first_name"),
-        CheckConstraint("length(trim(last_name)) > 0", name="ck_users_last_name"),
+        # Match the whitespace recognized by Python's str.split().
+        CheckConstraint(
+            "name <> '' AND name = btrim(regexp_replace(name, "
+            r"U&'[\0009-\000D\001C-\0020\0085\00A0\1680\2000-\200A\2028\2029\202F\205F\3000]+', ' ', 'g'))",
+            name="ck_users_name",
+        ),
         CheckConstraint("role IN ('requester', 'staff')", name="ck_users_role"),
-        UniqueConstraint("first_name", "last_name", name="uq_users_first_name_last_name"),
+        Index("uq_users_name_ci", func.lower(name), unique=True),
     )
 
 class Service(db.Model):
@@ -62,7 +65,7 @@ class Ticket(db.Model):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(
-        ForeignKey("users.id", ondelete="RESTRICT")
+        ForeignKey("users.id", ondelete="RESTRICT"), index=True
     )
     service_id: Mapped[int] = mapped_column(
         ForeignKey("services.id", ondelete="RESTRICT")
@@ -71,14 +74,18 @@ class Ticket(db.Model):
     stored_name: Mapped[str | None] = mapped_column(String(36), unique=True)
     color_mode: Mapped[str] = mapped_column(String(10))
     copies: Mapped[int] = mapped_column(default=1, server_default="1")
+    page_range: Mapped[str | None] = mapped_column(String(150))
+    page_count: Mapped[int | None] = mapped_column(Integer)
     paper_type: Mapped[str] = mapped_column(String(50))
     paper_size: Mapped[str] = mapped_column(String(50))
+    side_mode: Mapped[str] = mapped_column(String(10), default="single", server_default="single")
+
     notes: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(
         String(20), default="waiting", server_default="waiting"
     )
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), 
+        DateTime(timezone=True),
         server_default=func.now()
     )
     printing_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -94,10 +101,30 @@ class Ticket(db.Model):
         CheckConstraint("color_mode IN ('Grayscale', 'Colored')", name="ck_tickets_color_mode"),
         CheckConstraint("copies BETWEEN 1 AND 100", name="ck_tickets_copies"),
         CheckConstraint(
-            "paper_type IN ('Bond Paper', 'Photo Paper', 'Sticker Paper', 'Cardstock')",
+            "paper_type IN ('Bond Paper', 'Photo Paper', 'Sticker Paper', 'Vellum Paper', 'Cardstock')",
             name="ck_tickets_paper_type",
         ),
         CheckConstraint("paper_size IN ('Short', 'A4', 'Long')", name="ck_tickets_paper_size"),
+        CheckConstraint(
+            "page_range IS NULL OR length(trim(page_range)) BETWEEN 1 AND 150",
+            name="ck_tickets_page_range",
+        ),
+        CheckConstraint(
+            "page_count IS NULL OR page_count >= 1",
+            name="ck_tickets_page_count",
+        ),
+        CheckConstraint(
+            "page_range IS NULL OR page_count IS NOT NULL",
+            name="ck_tickets_page_range_has_page_count",
+        ),
+        CheckConstraint(
+            "side_mode IN ('single', 'double')",
+            name="ck_tickets_side_mode",
+        ),
+        CheckConstraint(
+            "side_mode = 'single' OR paper_type IN ('Bond Paper', 'Vellum Paper', 'Cardstock')",
+            name="ck_tickets_side_mode_paper_compatibility",
+        ),
         CheckConstraint("notes IS NULL OR length(notes) <= 300", name="ck_tickets_notes"),
         CheckConstraint(
             "status IN ('waiting', 'printing', 'ready', 'done', 'cancelled')",
@@ -115,6 +142,13 @@ class Ticket(db.Model):
             "finished_at IS NULL OR finished_at >= created_at",
             name="ck_tickets_finished_at_after_created",
         ),
+        Index(
+            "ix_tickets_waiting",
+            "service_id",
+            "created_at",
+            postgresql_where=text("status = 'waiting'"),
+        ),
+        Index("ix_tickets_created_at", "created_at"),
         Index(
             "uq_tickets_one_printing",
             "service_id",

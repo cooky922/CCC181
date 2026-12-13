@@ -156,6 +156,38 @@ a.nav-link:focus-visible,
 .pq-table th,
 .pq-table td { white-space: nowrap; }
 
+.pq-table-heading th {
+  --bs-table-bg: #eaf4ff;
+  --bs-table-color: #233f5c;
+}
+
+.pq-waiting-long {
+  background-color: #ffedd5;
+  color: #9a3412;
+}
+
+#paper-usage { scroll-margin-top: 1rem; }
+
+.pq-report-section + .pq-report-section {
+  margin-top: 2rem;
+  padding-top: 2rem;
+}
+
+.pq-report-table { margin-inline: clamp(.5rem, 1.5vw, 1.25rem); }
+.pq-report-table tr > :first-child { padding-inline-start: 1rem; }
+.pq-report-table tr > :last-child { padding-inline-end: 1rem; }
+
+.pq-report-overall > * { --bs-table-bg: #f9f8fc; }
+.pq-report-today > * { --bs-table-bg: #f7fbf8; }
+
+.pq-report-help {
+  min-width: 2rem;
+  min-height: 2rem;
+  text-decoration: none;
+}
+
+.pq-report-formula math { font-size: clamp(.8125rem, 3.8vw, 1rem); }
+
 /* For smaller screens */
 @media (max-width: 500px) {
   .ticket-number {

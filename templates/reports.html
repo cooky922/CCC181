@@ -1,0 +1,252 @@
+{% extends "base.html" %}
+{% block title %}Reports · Paprintco{% endblock %}
+
+{% macro amount(value) -%}
+  {{ value if value is not none else '—' }}
+{%- endmacro %}
+
+{% macro report_heading(section, title) %}
+<div class="d-flex align-items-center gap-2 mb-3">
+  <h2 class="h4 fw-bold mb-0" id="{{ section }}-heading">{{ title }}</h2>
+  <button type="button" class="btn btn-link p-0 fw-bold pq-report-help"
+          aria-label="About {{ title }}" data-bs-toggle="modal" data-bs-target="#{{ section }}-help">?</button>
+</div>
+<div class="modal fade" id="{{ section }}-help" tabindex="-1" aria-labelledby="{{ section }}-help-title" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 class="modal-title h5" id="{{ section }}-help-title">About {{ title|lower }}</h3>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">{{ caller() }}</div>
+    </div>
+  </div>
+</div>
+{% endmacro %}
+
+{% macro formula(latex) %}
+<div class="pq-report-formula my-2">
+  <math xmlns="http://www.w3.org/1998/Math/MathML" display="block">
+    <semantics>
+      <mrow>{{ caller() }}</mrow>
+      <annotation encoding="application/x-tex">{{ latex }}</annotation>
+    </semantics>
+  </math>
+</div>
+{% endmacro %}
+
+{% block content %}
+<h1 class="fw-bold mb-4">Reports</h1>
+
+<section class="pq-report-section" aria-labelledby="daily-summary-heading">
+  {% call report_heading('daily-summary', 'Daily summary') %}
+  <ul class="mb-0">
+    <li>The table shows up to seven of the most recent dates with requests. <strong>Overall</strong> combines the dates shown.</li>
+    <li><strong>Joined</strong> counts all requests made that day. <strong>Done</strong> counts picked-up requests. <strong>Cancelled</strong> counts cancelled requests.</li>
+    <li>
+      The completion rate shows what share of the day's requests have been picked up.
+      {% call formula('\\text{Completion rate} = \\frac{\\text{Done}}{\\text{Joined}} \\times 100\\%') %}
+      <mtext>Completion rate</mtext><mo>=</mo><mfrac><mtext>Done</mtext><mtext>Joined</mtext></mfrac>
+      <mo>&times;</mo><mn>100</mn><mo>%</mo>
+      {% endcall %}
+    </li>
+    <li>A dash in the Overall completion rate means no requests have been recorded.</li>
+  </ul>
+  {% endcall %}
+  <div class="card table-responsive mb-3 pq-report-table" tabindex="0" role="region" aria-labelledby="daily-summary-heading">
+    <table class="table table-sm align-middle mb-0" aria-labelledby="daily-summary-heading">
+      <thead class="pq-table-heading"><tr><th scope="col">Day</th><th scope="col">Joined</th><th scope="col">Done</th><th scope="col">Cancelled</th><th scope="col">Completion rate</th></tr></thead>
+      <tbody>
+        <tr class="pq-report-overall">
+          <th scope="row">Overall</th><td>{{ joined }}</td><td>{{ done }}</td><td>{{ cancelled }}</td>
+          <td>{{ ('%.1f%%'|format(done_pct)) if done_pct is not none else '—' }}</td>
+        </tr>
+        {% for row in days %}
+        {% set is_today = row.day == average_times.today %}
+        <tr{% if is_today %} class="pq-report-today"{% endif %}>
+          <th scope="row" class="text-nowrap">
+            {% if is_today %}Today <span class="text-body-secondary">({{ row.day.strftime('%b %d') }})</span>
+            {% else %}{{ row.day.strftime('%b %d') }}{% endif %}
+          </th>
+          <td>{{ row.joined }}</td><td>{{ row.done }}</td><td>{{ row.cancelled }}</td>
+          <td>{{ ('%.1f%%'|format(row.done_pct)) if row.done_pct is not none else '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="pq-report-section" aria-labelledby="service-summary-heading">
+  {% call report_heading('service-summary', "Today's requests by service") %}
+  <ul class="mb-0">
+    <li>The request count includes all requests made today. Services with zero requests still appear.</li>
+    <li>Waiting time runs from request time to ready time. The average includes today's requests that are ready or picked up.</li>
+    <li>
+      {% call formula('\\text{Average waiting time} = \\frac{\\text{Total waiting time}}{\\text{Requests timed}}') %}
+      <mtext>Average waiting time</mtext><mo>=</mo><mfrac><mtext>Total waiting time</mtext><mtext>Requests timed</mtext></mfrac>
+      {% endcall %}
+    </li>
+    <li>A dash means no request for that service reached ready.</li>
+  </ul>
+  {% endcall %}
+  {% if services %}
+  <div class="card table-responsive mb-3 pq-report-table" tabindex="0" role="region" aria-labelledby="service-summary-heading">
+    <table class="table table-sm align-middle mb-0" aria-labelledby="service-summary-heading">
+      <thead class="pq-table-heading"><tr><th scope="col">Service</th><th scope="col">Requests</th><th scope="col">Average waiting time</th></tr></thead>
+      <tbody>
+        {% for row in services %}
+        <tr><th scope="row">{{ row.name }}</th><td>{{ row.requests }}</td><td>{{ row.avg_wait|duration }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="text-body-secondary">No services have been added.</p>
+  {% endif %}
+</section>
+
+<section class="pq-report-section" aria-labelledby="average-time-heading">
+  {% call report_heading('average-time', 'Average time') %}
+  <ul class="mb-0">
+    <li>
+      Today's waiting average uses requests made today.
+      {% call formula('\\text{Waiting time} = \\text{Ready time} - \\text{Request time}') %}
+      <mtext>Waiting time</mtext><mo>=</mo><mtext>Ready time</mtext><mo>&minus;</mo><mtext>Request time</mtext>
+      {% endcall %}
+    </li>
+    <li>
+      Today's printing average uses requests that became ready today.
+      {% call formula('\\text{Printing time} = \\text{Ready time} - \\text{Print start}') %}
+      <mtext>Printing time</mtext><mo>=</mo><mtext>Ready time</mtext><mo>&minus;</mo><mtext>Print start</mtext>
+      {% endcall %}
+    </li>
+    <li>
+      Each average uses ready or picked-up requests with the required timestamps.
+      {% call formula('\\text{Average time} = \\frac{\\text{Total time}}{\\text{Requests timed}}') %}
+      <mtext>Average time</mtext><mo>=</mo><mfrac><mtext>Total time</mtext><mtext>Requests timed</mtext></mfrac>
+      {% endcall %}
+    </li>
+    <li><strong>Overall</strong> covers all dates.</li>
+    <li>A dash means there are no timed requests for that cell.</li>
+  </ul>
+  {% endcall %}
+  <div class="card table-responsive mb-3 pq-report-table" tabindex="0" role="region" aria-labelledby="average-time-heading">
+    <table class="table table-sm align-middle mb-0" aria-labelledby="average-time-heading">
+      <thead class="pq-table-heading">
+        <tr><th scope="col">Period</th><th scope="col">Average waiting time</th><th scope="col">Average printing time</th></tr>
+      </thead>
+      <tbody>
+        <tr class="pq-report-overall">
+          <th scope="row">Overall</th>
+          <td>{{ average_times.waiting_overall|duration }}</td><td>{{ average_times.printing_overall|duration }}</td>
+        </tr>
+        <tr class="pq-report-today">
+          <th scope="row" class="text-nowrap">Today <span class="text-body-secondary">({{ average_times.today.strftime('%b %d') }})</span></th>
+          <td>{{ average_times.waiting_today|duration }}</td><td>{{ average_times.printing_today|duration }}</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="pq-report-section mb-4" id="paper-usage" aria-labelledby="paper-heading">
+  {% call report_heading('paper', 'Paper usage') %}
+  <ul class="mb-0">
+    <li><strong>Printed requests</strong> are ready or picked-up requests that match the paper filters. Paper usage covers up to seven of their most recent print completion dates.</li>
+    <li>
+      <strong>Pages per Copy (P)</strong> is the number of selected PDF pages in one copy. <strong>Copies (C)</strong> is the number of copies requested.
+      {% call formula('\\text{Total printed pages} = P \\times C') %}
+      <mtext>Total printed pages</mtext><mo>=</mo><mi>P</mi><mo>&times;</mo><mi>C</mi>
+      {% endcall %}
+    </li>
+    <li>
+      <strong>Total Sheets</strong> counts physical sheets for all copies. Single-sided printing uses one sheet per page.
+      {% call formula('\\text{Total Sheets} = P \\times C') %}
+      <mtext>Total Sheets</mtext><mo>=</mo><mi>P</mi><mo>&times;</mo><mi>C</mi>
+      {% endcall %}
+    </li>
+    <li>
+      Double-sided printing rounds up the sheet count for each copy, because each copy starts on a fresh sheet.
+      {% call formula('\\text{Total Sheets} = \\left\\lceil \\frac{P}{2} \\right\\rceil \\times C') %}
+      <mtext>Total Sheets</mtext><mo>=</mo>
+      <mo>&#8968;</mo><mfrac><mi>P</mi><mn>2</mn></mfrac><mo>&#8969;</mo><mo>&times;</mo><mi>C</mi>
+      {% endcall %}
+      For example, three double-sided copies of five pages use nine sheets.
+    </li>
+    <li><strong>Unknown page counts</strong> is the number of requests with a missing PDF page count or an invalid page selection. These requests still count toward Requests and Copies.</li>
+    <li>A dash means the row has no available page or sheet estimate.</li>
+  </ul>
+  {% endcall %}
+  <form class="mb-4" method="get" action="{{ url_for('staff_reports', _anchor='paper-usage') }}">
+    <fieldset>
+      <legend class="visually-hidden">Paper usage filters</legend>
+      <div class="row row-cols-1 row-cols-sm-2 row-cols-lg-4 g-3">
+        {% for name, label, options in filter_options %}
+        <div class="col">
+          <label class="form-label" for="report-{{ name }}">{{ label }}</label>
+          <select class="form-select" id="report-{{ name }}" name="{{ name }}">
+            <option value=""{% if selected_filters[name] is none %} selected{% endif %}>All</option>
+            {% for value, option_label in options.items() %}
+            <option value="{{ value }}"{% if selected_filters[name] == value %} selected{% endif %}>{{ option_label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        {% endfor %}
+      </div>
+    </fieldset>
+    <div class="d-flex flex-wrap justify-content-sm-end gap-2 mt-3">
+      <button class="btn btn-primary" type="submit">Apply filters</button>
+      {% if selected_filters.values()|select|list %}
+      <a class="btn btn-outline-secondary" href="{{ url_for('staff_reports', _anchor='paper-usage') }}">Clear</a>
+      {% endif %}
+    </div>
+  </form>
+  {% if paper %}
+  {% if paper_totals.unknown_pages %}
+  <p class="alert alert-warning">
+    Requests with unavailable page totals: {{ paper_totals.unknown_pages }}.
+    Page and sheet totals cover requests with known page selections.
+  </p>
+  {% endif %}
+  <div class="nav nav-tabs mb-3" role="tablist" aria-label="Paper usage views">
+    <button class="nav-link active" id="paper-totals-tab" type="button" role="tab"
+            data-bs-toggle="tab" data-bs-target="#paper-totals-panel"
+            aria-controls="paper-totals-panel" aria-selected="true">Totals</button>
+    <button class="nav-link" id="paper-breakdown-tab" type="button" role="tab"
+            data-bs-toggle="tab" data-bs-target="#paper-breakdown-panel"
+            aria-controls="paper-breakdown-panel" aria-selected="false" tabindex="-1">Breakdown</button>
+  </div>
+  <div class="tab-content">
+    <div class="tab-pane active" id="paper-totals-panel" role="tabpanel" aria-labelledby="paper-totals-tab">
+      <div class="card table-responsive mb-3 pq-report-table" tabindex="0" role="region" aria-labelledby="paper-totals-tab">
+        <table class="table table-sm align-middle mb-0" aria-labelledby="paper-totals-tab">
+          <thead class="pq-table-heading">
+            <tr><th scope="col">Printed requests</th><th scope="col">Copies</th><th scope="col">Total printed pages</th><th scope="col">Total Sheets</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>{{ paper_totals.requests }}</td><td>{{ paper_totals.copies }}</td><td>{{ amount(paper_totals.printed_pages) }}</td><td>{{ amount(paper_totals.sheets_used) }}</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div class="tab-pane" id="paper-breakdown-panel" role="tabpanel" aria-labelledby="paper-breakdown-tab">
+      <div class="card table-responsive mb-3 pq-report-table" tabindex="0" role="region" aria-labelledby="paper-breakdown-tab">
+        <table class="table table-sm align-middle mb-0" aria-labelledby="paper-breakdown-tab">
+          <thead class="pq-table-heading">
+            <tr><th scope="col">Paper type</th><th scope="col">Paper size</th><th scope="col">Color mode</th><th scope="col">Requests</th><th scope="col">Copies</th><th scope="col">Total printed pages</th><th scope="col">Total Sheets</th><th scope="col">Unknown page counts</th></tr>
+          </thead>
+          <tbody>
+            {% for (paper_type, paper_size, color_mode), row in paper.items() %}
+            <tr><th scope="row">{{ paper_type }}</th><td>{{ paper_size }}</td><td>{{ color_mode }}</td><td>{{ row.requests }}</td><td>{{ row.copies }}</td><td>{{ amount(row.printed_pages) }}</td><td>{{ amount(row.sheets_used) }}</td><td>{{ row.unknown_pages }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  {% else %}
+  <p class="text-body-secondary">No printed requests match the selected filters.</p>
+  {% endif %}
+</section>
+{% endblock %}

@@ -21,7 +21,7 @@ Screen 2 | Frames: my-place-phone, my-place-laptop
  
 Screen 3 | Frames: dashboard-phone, dashboard-laptop
  
-**Works well:** "Now Printing" is at the top, with "Print next" right under it and the counts below. The action Renebel uses most is the easiest to reach, which follows Renebel rule 1 (submission order and a clear "Print next" button) and rule 3 (one-click statuses). The list is titled "in ticket order", so he can show that requests are handled fairly. Each request shows its details through "View Details" (rule 2). On the laptop the two columns keep the current work on the left and the waiting list on the right, and the phone stacks the same blocks.
+**Works well:** "Now Printing" is at the top, with "Print next" right under it and the counts below. The action Renebel uses most is the easiest to reach, which follows Renebel rule 1 (request order and a clear "Print next" button) and rule 3 (one-click statuses). The list is titled "in ticket order", so he can show that requests are handled fairly. Each request shows its details through "View Details" (rule 2). On the laptop the two columns keep the current work on the left and the waiting list on the right, and the phone stacks the same blocks.
  
 **Problem:** Error prevention and recognition rather than recall. "Print next" is drawn as available while a request is already printing, but my rule is one printing request at a time, so the screen invites a mistake. The phone and laptop frames also disagree (the phone has three tiles, the laptop five).
 

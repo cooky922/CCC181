@@ -10,6 +10,7 @@ Mako==1.4.3
 MarkupSafe==3.0.4
 psycopg==3.3.9
 psycopg-binary==3.3.9
+pypdf==6.21.4
 python-dotenv==1.2.4
 SQLAlchemy==2.1.8
 typing_extensions==4.16.0
