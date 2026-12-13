@@ -10,7 +10,7 @@
 | **Student ID** | 2024-0083 |
 | **Section** | CS3B |
 | **Date** | December 10, 2026 |
-| **Pull request** | TODO |
+| **Pull request** | https://github.com/cooky922/CCC181/pull/7 |
 
 ## 2. Plan
 
